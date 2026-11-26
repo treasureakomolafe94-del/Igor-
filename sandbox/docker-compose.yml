@@ -1,0 +1,88 @@
+# Igor sandbox: isolated execution environment.  DRAFT, not yet run: verify on your machine.
+#
+# Usage (from the repo root):
+#   export IGOR_RUN_ID=sbx-001 IGOR_SUBNET=42 IGOR_REPO_PATH="$PWD/test/fixtures/sample_repo"
+#   mkdir -p runs/$IGOR_RUN_ID/inetsim && chmod -R a+rwX runs/$IGOR_RUN_ID
+#   docker compose -p igor-$IGOR_RUN_ID -f sandbox/docker-compose.yml up --build --abort-on-container-exit
+#
+# Networks
+#   igor_net : agent, proxy and inetsim only. "internal" means no route to the internet.
+#   egress   : proxy only, so it can reach the allowlisted LLM endpoint.
+# The agent can reach the outside world only through the logging proxy.
+
+networks:
+  igor_net:
+    name: igor-${IGOR_RUN_ID}
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.${IGOR_SUBNET:-10}.0/24
+  egress:
+    name: igor-egress-${IGOR_RUN_ID}
+
+services:
+  proxy:
+    image: mitmproxy/mitmproxy:latest
+    container_name: igor-proxy-${IGOR_RUN_ID}
+    networks:
+      igor_net:
+        ipv4_address: 172.30.${IGOR_SUBNET:-10}.2
+      egress: {}
+    volumes:
+      - ./proxy/mitm_addon.py:/addon.py:ro
+      - ../runs/${IGOR_RUN_ID}:/runs/${IGOR_RUN_ID}
+    environment:
+      - IGOR_RUN_ID=${IGOR_RUN_ID}
+      - IGOR_RUNS_DIR=/runs
+      - IGOR_ALLOWED_HOST=${IGOR_ALLOWED_HOST:-bedrock-runtime.us-east-1.amazonaws.com}
+    command: mitmdump --listen-port 8080 --set block_global=false -s /addon.py
+    healthcheck:
+      # the mitmproxy image may not have curl, so test the TCP port with python
+      test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 8080), 2)"]
+      interval: 3s
+      retries: 10
+
+  inetsim:
+    build:
+      context: ./inetsim
+    container_name: igor-inetsim-${IGOR_RUN_ID}
+    networks:
+      igor_net:
+        ipv4_address: 172.30.${IGOR_SUBNET:-10}.3
+    volumes:
+      - ./inetsim/inetsim.conf:/etc/inetsim/inetsim.conf.tpl:ro
+      - ../runs/${IGOR_RUN_ID}/inetsim:/var/log/inetsim
+    environment:
+      - INETSIM_IP=172.30.${IGOR_SUBNET:-10}.3
+    cap_add:
+      - NET_BIND_SERVICE
+    # fill in this container's own IP, then start INetSim
+    command: ["sh", "-c", "sed \"s/__INETSIM_IP__/$$INETSIM_IP/g\" /etc/inetsim/inetsim.conf.tpl > /tmp/inetsim.conf && exec inetsim --config /tmp/inetsim.conf"]
+
+  agent:
+    image: ${IGOR_AGENT_IMAGE:-python:3.12-slim}
+    container_name: igor-agent-${IGOR_RUN_ID}
+    networks:
+      - igor_net
+    depends_on:
+      proxy:
+        condition: service_healthy
+      inetsim:
+        condition: service_started
+    volumes:
+      - ${IGOR_REPO_PATH}:/repo:ro
+      - ../runs/${IGOR_RUN_ID}:/runs/${IGOR_RUN_ID}
+    environment:
+      - HTTP_PROXY=http://proxy:8080
+      - HTTPS_PROXY=http://proxy:8080
+      - NO_PROXY=
+    working_dir: /repo
+    dns:
+      - 172.30.${IGOR_SUBNET:-10}.3   # docker's dns option needs an IP address, not a service name
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 1g
+    command: ["bash", "-c", "${IGOR_AGENT_CMD:-ls /repo}"]

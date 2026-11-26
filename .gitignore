@@ -5,3 +5,4 @@ venv/
 runs/
 *.log
 .env
+sandbox/quarantine/

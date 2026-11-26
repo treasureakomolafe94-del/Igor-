@@ -1,0 +1,9 @@
+{
+  "added": {
+    "runs/sample-001/trace.log": "f62bd54031a2b7900db3a0d859d4357635c09ef10ac946dcf1fc505cf9f58a55",
+    "runs/sample-001/proxy.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "runs/sample-001/inetsim/main.log": "6052d0fcf171348fe0c543afd9f5b4516dea8afa4af8e28c138e10e8809b7d03"
+  },
+  "removed": {},
+  "modified": {}
+}

@@ -1,0 +1,14 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Verify Contract 1 artifacts",
+      "trigger": "PostToolUse",
+      "matcher": ".*",
+      "action": {
+        "type": "command",
+        "command": "cd /home/treasure/igor && python3 runner/check_contracts.py"
+      }
+    }
+  ]
+}
