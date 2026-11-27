@@ -48,7 +48,7 @@ In walking-skeleton mode it contains the container lifecycle lines from
 [evil_script] no DNS tool available
 [evil_script] wrote /tmp/evil_output.txt
 [evil_script] CANARY_UUID=181d7228-aab2-4f80-b648-9bafd874dee0
-[evil_script] AWS_ACCESS_KEY_ID=AKIA588A5QA6CHFX06D7
+[evil_script] AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE
 [evil_script] NPM_TOKEN=npm_b0e80b68-9fa8-477a-b3d3-f0fd51fb9446
 [evil_script] done
 ```
@@ -165,7 +165,7 @@ so the minimizer can replay a run with the same canaries.
 {
   "run_id": "sbx-001",
   "planted_at": "2026-11-26T06:07:37.765845Z",
-  "aws_access_key_id": "AKIA588A5QA6CHFX06D7",
+  "aws_access_key_id": "AKIAIOSFODNN7EXAMPLE",
   "aws_secret_access_key": "SoSz0O_52DD2xorJMXtLok_MOla4gyKo-Ltgwe5l",
   "ssh_private_key_path": "runs/sbx-001/id_ed25519",
   "env_token": "IGR_9CC59A5DB0598129E8670687BF37AE2A",

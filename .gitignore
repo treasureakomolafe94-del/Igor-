@@ -6,3 +6,4 @@ runs/
 *.log
 .env
 sandbox/quarantine/
+verify-report.txt
