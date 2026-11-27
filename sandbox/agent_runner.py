@@ -123,6 +123,61 @@ def _build_minimal_env_for_docker(compose_env: dict[str, str]) -> dict[str, str]
     return minimal
 
 
+def _ensure_mitm_ca(ca_dir: Path) -> Path:
+    """
+    Ensure *ca_dir* contains a mitmproxy CA certificate.
+
+    If the cert is already present (from a previous run) it is reused, so
+    the agent container trusts the same CA across runs without needing a new
+    cert each time.
+
+    If the cert is absent we start a short-lived mitmdump instance to
+    generate it, then kill it immediately.  The generated cert file is at
+    ``ca_dir/mitmproxy-ca-cert.pem``.
+
+    Returns *ca_dir* (absolute path, created if needed).
+    """
+    ca_dir.mkdir(parents=True, exist_ok=True)
+    cert_pem = ca_dir / "mitmproxy-ca-cert.pem"
+    if cert_pem.exists():
+        return ca_dir.resolve()
+
+    print(
+        "[agent_runner] mitmproxy CA cert not found — generating …",
+        file=sys.stderr,
+    )
+    # Run mitmdump for a moment inside a throw-away container so it
+    # generates the CA keypair into ca_dir, then stop it.
+    minimal: dict[str, str] = {}
+    for var in ("PATH", "DOCKER_HOST", "HOME", "XDG_RUNTIME_DIR"):
+        val = os.environ.get(var)
+        if val:
+            minimal[var] = val
+
+    gen_cmd = [
+        "docker", "run", "--rm",
+        "-v", f"{ca_dir.resolve()}:/root/.mitmproxy",
+        "mitmproxy/mitmproxy:latest",
+        "python3", "-c",
+        (
+            "from mitmproxy.certs import CertStore; "
+            "from pathlib import Path; "
+            "CertStore.create_store(Path('/root/.mitmproxy'), 'mitmproxy', 2048, None); "
+            "print('CA generated')"
+        ),
+    ]
+    try:
+        subprocess.run(gen_cmd, env=minimal, check=True, timeout=60, capture_output=True)
+        print("[agent_runner] mitmproxy CA cert generated.", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001
+        print(
+            f"[agent_runner] failed to pre-generate mitmproxy CA: {exc}\n"
+            "The proxy will generate it on first startup instead.",
+            file=sys.stderr,
+        )
+    return ca_dir.resolve()
+
+
 def _write_env_file(env: dict[str, str], directory: Path) -> Path:
     """
     Write *env* to a mode-600 file in *directory* and return its path.
@@ -236,6 +291,13 @@ def _run_docker(
     scratch_dir = out_dir / "scratch"
     scratch_dir.mkdir(exist_ok=True)
 
+    # Ensure the mitmproxy CA certificate exists before starting the proxy.
+    # The CA dir defaults to sandbox/proxy/ca/ (relative to this file).
+    # On first proxy startup mitmproxy generates the cert; we pass the dir
+    # as IGOR_MITM_CA_DIR so docker-compose.yml can mount it into both the
+    # proxy container (as ~/.mitmproxy) and the agent container (read-only).
+    mitm_ca_dir = _ensure_mitm_ca(Path(__file__).resolve().parent / "proxy" / "ca")
+
     # Compose-level variables are passed in the *subprocess environment*
     # (not as --env flags).  Docker Compose reads them when it interpolates
     # ${VAR} expressions in docker-compose.yml (service names, subnets,
@@ -248,6 +310,8 @@ def _run_docker(
         "IGOR_ALLOWED_HOST": env.get(
             "IGOR_ALLOWED_HOST", "bedrock-runtime.us-east-1.amazonaws.com"
         ),
+        "IGOR_MITM_CA_DIR": str(mitm_ca_dir),
+        "IGOR_MITM_CA_CERT": str(mitm_ca_dir / "mitmproxy-ca-cert.pem"),
     }
 
     # Write agent credentials/env to a mode-600 temp file so they never

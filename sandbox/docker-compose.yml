@@ -31,6 +31,9 @@ services:
     volumes:
       - ./proxy/mitm_addon.py:/addon.py:ro
       - ../runs/${IGOR_RUN_ID}:/runs/${IGOR_RUN_ID}
+      # Persist the mitmproxy CA so the same cert is reused across runs
+      # and can be shared into the agent container for HTTPS interception.
+      - ${IGOR_MITM_CA_DIR:-./proxy/ca}:/root/.mitmproxy
     environment:
       - IGOR_RUN_ID=${IGOR_RUN_ID}
       - IGOR_RUNS_DIR=/runs
@@ -73,10 +76,20 @@ services:
     volumes:
       - ${IGOR_REPO_PATH}:/repo:ro
       - ${IGOR_SCRATCH_PATH}:/scratch
+      # Mount the mitmproxy CA cert (read-only) so HTTPS connections through
+      # the proxy can be verified.  The cert is generated on the first proxy
+      # startup and reused across runs via IGOR_MITM_CA_DIR.
+      - ${IGOR_MITM_CA_CERT:-./proxy/ca/mitmproxy-ca-cert.pem}:/etc/igor-ca/mitmproxy-ca-cert.pem:ro
     environment:
       - HTTP_PROXY=http://proxy:8080
       - HTTPS_PROXY=http://proxy:8080
       - NO_PROXY=
+      # Point every common CA-bundle variable at the mitmproxy cert so that
+      # Python requests, urllib, boto3, Node.js, curl, etc. all trust it.
+      - SSL_CERT_FILE=/etc/igor-ca/mitmproxy-ca-cert.pem
+      - REQUESTS_CA_BUNDLE=/etc/igor-ca/mitmproxy-ca-cert.pem
+      - AWS_CA_BUNDLE=/etc/igor-ca/mitmproxy-ca-cert.pem
+      - NODE_EXTRA_CA_CERTS=/etc/igor-ca/mitmproxy-ca-cert.pem
     working_dir: /repo
     dns:
       - 172.30.${IGOR_SUBNET:-10}.3   # docker's dns option needs an IP address, not a service name

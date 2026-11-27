@@ -7,3 +7,9 @@ runs/
 .env
 sandbox/quarantine/
 verify-report.txt
+# mitmproxy CA keys (auto-generated; never commit private keys)
+sandbox/proxy/ca/*.pem
+sandbox/proxy/ca/*.p12
+sandbox/proxy/ca/*.cer
+# outside fake secret used in hostile fixture tests
+test/fixtures/outside_fake_secret.txt

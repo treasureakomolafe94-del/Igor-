@@ -1,10 +1,12 @@
 from .base_adapter import BaseAdapter
 from .bedrock_adapter import BedrockAdapter
+from .hostile_adapter import HostileAdapter
 from .kiro_adapter import KiroAdapter
 from .test_adapter import TestAdapter
 
 REGISTRY: dict[str, type[BaseAdapter]] = {
     "bedrock": BedrockAdapter,
+    "hostile": HostileAdapter,
     "kiro": KiroAdapter,
     "test": TestAdapter,
 }
