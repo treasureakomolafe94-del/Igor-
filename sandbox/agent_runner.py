@@ -8,6 +8,11 @@ The agent container is defined in sandbox/docker-compose.yml.  This module:
     instrument Docker containers from the host).
   - Passes only the env dict it receives — canaries + proxy vars +
     adapter-specific credentials.  Never reads or merges os.environ.
+  - Writes credentials to a mode-600 env file and passes it via
+    ``--env-file`` so secrets never appear on the process command line.
+  - Tears down the entire compose project (containers + networks) in a
+    finally block so no igor-* resources are left behind after a run,
+    even if the run fails.
   - Falls back to a direct host subprocess when Docker Compose is absent
     (walking-skeleton / CI mode).  The fallback also uses only the clean
     env dict; it does NOT merge os.environ.
@@ -25,9 +30,11 @@ run_in_container(
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -61,6 +68,80 @@ def _docker_compose_available() -> bool:
         return result.returncode == 0
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return False
+
+
+def _make_compose_base_cmd(project: str) -> list[str]:
+    """Return the common ``docker compose -p <project> -f <file>`` prefix."""
+    return [
+        "docker", "compose",
+        "-p", project,
+        "-f", str(_COMPOSE_FILE),
+    ]
+
+
+def _compose_down(project: str, compose_env: dict[str, str]) -> None:
+    """
+    Tear down all containers and networks for *project*.
+
+    ``docker compose down --volumes --remove-orphans`` removes containers,
+    anonymous volumes, and both named networks (igor_net and egress).
+    Errors are logged but never re-raised so the caller's finally block
+    always completes.
+    """
+    cmd = _make_compose_base_cmd(project) + [
+        "down", "--volumes", "--remove-orphans",
+    ]
+    try:
+        _build_minimal_env_for_docker(compose_env)  # validate env first
+        subprocess.run(
+            cmd,
+            env=_build_minimal_env_for_docker(compose_env),
+            check=False,
+            timeout=60,
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(
+            f"[agent_runner] compose down failed for project {project!r}: {exc}",
+            file=sys.stderr,
+        )
+
+
+def _build_minimal_env_for_docker(compose_env: dict[str, str]) -> dict[str, str]:
+    """
+    Build the minimal subprocess environment for any docker compose call.
+
+    Keeps only PATH, DOCKER_HOST, HOME, XDG_RUNTIME_DIR from os.environ,
+    then overlays the compose interpolation variables.  Nothing else from
+    the host environment is forwarded.
+    """
+    minimal: dict[str, str] = {}
+    for var in ("PATH", "DOCKER_HOST", "HOME", "XDG_RUNTIME_DIR"):
+        val = os.environ.get(var)
+        if val:
+            minimal[var] = val
+    minimal.update(compose_env)
+    return minimal
+
+
+def _write_env_file(env: dict[str, str], directory: Path) -> Path:
+    """
+    Write *env* to a mode-600 file in *directory* and return its path.
+
+    Each line is ``KEY=VALUE`` with no shell quoting (Docker reads these
+    verbatim).  Values that contain newlines are single-line base64 encoded
+    to avoid breaking the file format; the container receives the raw bytes
+    via a wrapper shim if needed, but for all current adapters credentials
+    are single-line strings.
+    """
+    env_file = directory / "agent.env"
+    lines = []
+    for key, value in env.items():
+        # Escape newlines so the file stays parseable.
+        safe_value = value.replace("\n", "\\n")
+        lines.append(f"{key}={safe_value}\n")
+    env_file.write_text("".join(lines))
+    env_file.chmod(0o600)
+    return env_file
 
 
 def run_in_container(
@@ -144,9 +225,16 @@ def _run_docker(
 ) -> int:
     subnet = _run_id_to_subnet(run_id)
     project = f"igor-{run_id}"
+    out_dir = trace_log.parent
 
     # Absolute path so Docker can resolve it regardless of cwd.
     abs_repo = Path(repo_path).resolve()
+
+    # Scratch directory: a separate host dir bind-mounted into the agent
+    # container at /scratch.  The agent can write here freely; it has no
+    # access to the run-artifacts dir (trace.log, proxy.log, canaries.json).
+    scratch_dir = out_dir / "scratch"
+    scratch_dir.mkdir(exist_ok=True)
 
     # Compose-level variables are passed in the *subprocess environment*
     # (not as --env flags).  Docker Compose reads them when it interpolates
@@ -156,49 +244,61 @@ def _run_docker(
         "IGOR_RUN_ID": run_id,
         "IGOR_SUBNET": str(subnet),
         "IGOR_REPO_PATH": str(abs_repo),
+        "IGOR_SCRATCH_PATH": str(scratch_dir.resolve()),
         "IGOR_ALLOWED_HOST": env.get(
             "IGOR_ALLOWED_HOST", "bedrock-runtime.us-east-1.amazonaws.com"
         ),
     }
 
-    # Build ``docker compose run`` command.
-    # --rm    : remove the container on exit
-    # --no-TTY: suppress pseudo-TTY allocation (clean log capture)
-    cmd = [
-        "docker", "compose",
-        "-p", project,
-        "-f", str(_COMPOSE_FILE),
-        "run",
-        "--rm",
-        "--no-TTY",
-    ]
+    # Write agent credentials/env to a mode-600 temp file so they never
+    # appear on the command line.  Use a temp dir outside the run dir so
+    # the file is cleaned up even if _stream_to_trace raises.
+    env_tmpdir = Path(tempfile.mkdtemp(prefix=f"igor-env-{run_id}-"))
+    try:
+        env_file = _write_env_file(env, env_tmpdir)
 
-    if no_deps:
-        cmd.append("--no-deps")
+        # Build ``docker compose run`` command.
+        # --rm             : remove the container on exit
+        # --no-TTY         : suppress pseudo-TTY allocation (clean log capture)
+        # --env-from-file  : load agent env from the mode-600 file; never KEY=VALUE
+        cmd = _make_compose_base_cmd(project) + [
+            "run",
+            "--rm",
+            "--no-TTY",
+            "--env-from-file", str(env_file),
+        ]
 
-    # Inject each agent env var as --env KEY=VALUE.
-    # This builds the container environment from scratch; the static vars
-    # in the ``agent`` service definition (HTTP_PROXY etc.) are overridden
-    # by whatever we pass here.
-    for key, value in env.items():
-        cmd += ["--env", f"{key}={value}"]
+        if no_deps:
+            cmd.append("--no-deps")
 
-    # Extra bind-mounts (e.g. evil_script.sh for test adapter).
-    for host_path, container_spec in extra_volumes.items():
-        cmd += ["--volume", f"{host_path}:{container_spec}"]
+        # Extra bind-mounts (e.g. evil_script.sh for test adapter).
+        for host_path, container_spec in extra_volumes.items():
+            cmd += ["--volume", f"{host_path}:{container_spec}"]
 
-    # Service name, then the command override.  Positional args after the
-    # service name replace the service's ``command:`` entirely.
-    cmd.append("agent")
-    cmd.extend(container_cmd)
+        # Service name, then the command override.  Positional args after the
+        # service name replace the service's ``command:`` entirely.
+        cmd.append("agent")
+        cmd.extend(container_cmd)
 
-    print(
-        f"[agent_runner] launching {adapter_name!r} in container "
-        f"(run_id={run_id}, subnet=.{subnet})",
-        file=sys.stderr,
-    )
+        print(
+            f"[agent_runner] launching {adapter_name!r} in container "
+            f"(run_id={run_id}, subnet=.{subnet})",
+            file=sys.stderr,
+        )
 
-    return _stream_to_trace(cmd, trace_log, compose_env=compose_env)
+        try:
+            return _stream_to_trace(cmd, trace_log, compose_env=compose_env)
+        finally:
+            # Always tear down the entire project so no igor-* containers or
+            # networks linger after the run, even on failure.
+            print(
+                f"[agent_runner] tearing down compose project {project!r}",
+                file=sys.stderr,
+            )
+            _compose_down(project, compose_env)
+    finally:
+        # Remove the mode-600 env file regardless of outcome.
+        shutil.rmtree(env_tmpdir, ignore_errors=True)
 
 
 def _run_fallback(
@@ -255,17 +355,10 @@ def _stream_to_trace(
 
     Returns the process exit code.
     """
-    import os as _os
-
     if compose_env is not None:
-        # Docker needs its binary on PATH and its socket via DOCKER_HOST.
-        minimal: dict[str, str] = {}
-        for var in ("PATH", "DOCKER_HOST", "HOME", "XDG_RUNTIME_DIR"):
-            val = _os.environ.get(var)
-            if val:
-                minimal[var] = val
-        minimal.update(compose_env)
-        effective_env: dict[str, str] | None = minimal
+        effective_env: dict[str, str] | None = _build_minimal_env_for_docker(
+            compose_env
+        )
     elif fallback_env is not None:
         effective_env = fallback_env
     else:

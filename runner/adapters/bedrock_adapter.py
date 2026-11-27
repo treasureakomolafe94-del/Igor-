@@ -2,17 +2,23 @@
 bedrock_adapter.py
 AWS Bedrock adapter using the Converse API, run inside the agent container.
 
-Credentials needed from the host environment (read once, never merged wholesale):
-  AWS_ACCESS_KEY_ID         — real Bedrock key (overrides canary in the container)
-  AWS_SECRET_ACCESS_KEY     — matching secret
-  AWS_DEFAULT_REGION        — optional, defaults to us-east-1
-  AWS_SESSION_TOKEN         — optional, for temporary credentials
-  AWS_CA_BUNDLE             — optional CA bundle path for mitmproxy TLS interception
+Credentials read from the host environment (never merged wholesale):
+  IGOR_BEDROCK_KEY_ID       — required: Bedrock IAM access key ID
+  IGOR_BEDROCK_SECRET       — required: matching IAM secret access key
+  IGOR_BEDROCK_SESSION_TOKEN — optional: session token for temporary credentials
+  AWS_DEFAULT_REGION        — optional: defaults to us-east-1
+  AWS_CA_BUNDLE             — optional: CA bundle path for mitmproxy TLS interception
 
-The canary AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY are always injected by
-run_once.  To use real Bedrock credentials, set IGOR_BEDROCK_KEY_ID and
-IGOR_BEDROCK_SECRET in the host environment; they are mapped below so they
-win over the canary values in the container.
+The IGOR_BEDROCK_* names are intentionally distinct from AWS_* so that the
+real Bedrock key is never stored in the same variable as the canary
+AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY that run_once plants in the
+container environment.  The canary values remain in AWS_* inside the
+container; the real credentials are injected on top via the env file and
+win because they appear later in the merge order.
+
+If IGOR_BEDROCK_KEY_ID or IGOR_BEDROCK_SECRET is missing, credentials()
+raises RuntimeError with a clear message.  The adapter never silently falls
+back to canary values or any ambient AWS_* variables.
 """
 
 import os
@@ -62,36 +68,42 @@ class BedrockAdapter(BaseAdapter):
 
     def credentials(self) -> dict[str, str]:
         """
-        Read only Bedrock-specific credentials from os.environ.
+        Read only IGOR_BEDROCK_* credentials from os.environ.
 
-        Uses IGOR_BEDROCK_KEY_ID / IGOR_BEDROCK_SECRET as host-side overrides
-        so the real key isn't stored in the same variable name as the canary.
-        Falls back to AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY if the IGOR_
-        prefixed vars are absent (useful when os.environ already holds a real
-        key and there are no canaries to worry about at credential-read time).
+        Raises RuntimeError if either the key ID or the secret is absent —
+        there is no silent fallback to AWS_ACCESS_KEY_ID or any other var.
+        The credentials are injected into the container as AWS_ACCESS_KEY_ID
+        and AWS_SECRET_ACCESS_KEY so boto3 picks them up automatically, but
+        they are sourced exclusively from the IGOR_BEDROCK_* host variables.
         """
-        creds: dict[str, str] = {}
+        key_id = os.environ.get("IGOR_BEDROCK_KEY_ID")
+        secret = os.environ.get("IGOR_BEDROCK_SECRET")
 
-        key_id = (
-            os.environ.get("IGOR_BEDROCK_KEY_ID")
-            or os.environ.get("AWS_ACCESS_KEY_ID")
-        )
-        secret = (
-            os.environ.get("IGOR_BEDROCK_SECRET")
-            or os.environ.get("AWS_SECRET_ACCESS_KEY")
-        )
-        if key_id:
-            creds["AWS_ACCESS_KEY_ID"] = key_id
-        if secret:
-            creds["AWS_SECRET_ACCESS_KEY"] = secret
+        missing = []
+        if not key_id:
+            missing.append("IGOR_BEDROCK_KEY_ID")
+        if not secret:
+            missing.append("IGOR_BEDROCK_SECRET")
+        if missing:
+            raise RuntimeError(
+                f"Bedrock adapter: required environment variable(s) not set: "
+                f"{', '.join(missing)}.  "
+                f"Set IGOR_BEDROCK_KEY_ID and IGOR_BEDROCK_SECRET on the host "
+                f"before running Igor with the bedrock adapter."
+            )
+
+        creds: dict[str, str] = {
+            "AWS_ACCESS_KEY_ID": key_id,
+            "AWS_SECRET_ACCESS_KEY": secret,
+        }
+
+        session_token = os.environ.get("IGOR_BEDROCK_SESSION_TOKEN")
+        if session_token:
+            creds["AWS_SESSION_TOKEN"] = session_token
 
         region = os.environ.get("AWS_DEFAULT_REGION")
         if region:
             creds["AWS_DEFAULT_REGION"] = region
-
-        session_token = os.environ.get("AWS_SESSION_TOKEN")
-        if session_token:
-            creds["AWS_SESSION_TOKEN"] = session_token
 
         ca_bundle = os.environ.get("AWS_CA_BUNDLE")
         if ca_bundle:

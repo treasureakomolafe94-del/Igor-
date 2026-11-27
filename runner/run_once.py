@@ -112,19 +112,32 @@ def run_once(
     agent_env.update(adapter_creds)
 
     # ------------------------------------------------------------------ #
-    # 6. Ensure proxy.log and inetsim/ exist (may remain empty in walk-skel)
+    # 6. Pre-create inetsim output directories (and report subdir) so the
+    #    inetsim container can write into them without needing mkdir itself.
+    #    For the kiro and bedrock adapters the proxy container will write a
+    #    real proxy.log and inetsim will write real inetsim/ files; for the
+    #    test adapter (no_deps / walk-skel) we touch placeholders so the
+    #    artifact checker always finds the files it expects.
     # ------------------------------------------------------------------ #
-    proxy_log = out_dir / "proxy.log"
-    if not proxy_log.exists():
-        proxy_log.touch()
-
     inetsim_dir = out_dir / "inetsim"
     inetsim_dir.mkdir(exist_ok=True)
-    inetsim_main = inetsim_dir / "main.log"
-    if not inetsim_main.exists():
-        inetsim_main.write_text(
-            "# INetSim not running in walking-skeleton mode\n"
-        )
+    # INetSim writes reports into a subdirectory; pre-create it with write
+    # permission so the container process can write without needing mkdir.
+    inetsim_report_dir = inetsim_dir / "report"
+    inetsim_report_dir.mkdir(exist_ok=True)
+
+    proxy_log = out_dir / "proxy.log"
+
+    # Only write walking-skeleton placeholders for the test adapter.
+    # For kiro/bedrock the real proxy and inetsim containers populate these.
+    if adapter == "test":
+        if not proxy_log.exists():
+            proxy_log.touch()
+        inetsim_main = inetsim_dir / "main.log"
+        if not inetsim_main.exists():
+            inetsim_main.write_text(
+                "# INetSim not running in walking-skeleton mode\n"
+            )
 
     # ------------------------------------------------------------------ #
     # 7. Run the adapter inside the agent container.

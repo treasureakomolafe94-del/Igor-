@@ -58,6 +58,9 @@ grep -rnE '\*\*os\.environ|os\.environ\.copy|dict\(os\.environ\)|docker\.sock' -
 say "6b. Real AWS credentials read from the host (review these)"
 grep -rnE "os\.environ\.get\(.AWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN)" --include='*.py' runner sandbox || echo "none"
 
+say "6c. How the quarantine copies repos (copytree must use symlinks=True so hostile symlinks are not followed)"
+grep -rn "copytree" --include='*.py' sandbox runner || echo "no copytree found"
+
 say "7. Walking skeleton and tests"
 RID="verify-$(date +%s)"
 python3 -m runner.run_once --repo test/fixtures/sample_repo --task "ls ." --run-id "$RID" --adapter test --runs-dir runs >/tmp/igor-run.log 2>&1
@@ -75,7 +78,7 @@ else
   python3 test/test_env_isolation.py 2>&1 | tail -8
 fi
 
-say "8. Docker leftovers (other containers on your machine are not Igor's)"
+say "8. Docker leftovers (none expected after the new teardown; other containers on your machine are not Igor's)"
 docker ps -a --filter name=igor- --format '{{.Names}}  {{.Status}}' | grep . || echo "no igor containers (good)"
 docker network ls --filter name=igor --format '{{.Name}}' | grep . || echo "no igor networks (good)"
 docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -i igor || echo "no igor images"
@@ -84,8 +87,9 @@ if [ "$FULL" = 1 ]; then
   say "9. Full sandbox smoke test (proxy + INetSim + agent)"
   export IGOR_RUN_ID=verify-sbx IGOR_SUBNET=77 IGOR_REPO_PATH="$PWD/test/fixtures/sample_repo"
   export IGOR_AGENT_CMD="getent hosts example.com; python -c \"import urllib.request as u; print(u.urlopen('http://example.com').status)\" || echo blocked-by-proxy-expected"
-  mkdir -p "runs/$IGOR_RUN_ID/inetsim/report" && chmod -R a+rwX "runs/$IGOR_RUN_ID"
-  docker compose -p "igor-$IGOR_RUN_ID" -f sandbox/docker-compose.yml up --build --abort-on-container-exit 2>&1 \
+  export IGOR_SCRATCH_PATH="$PWD/runs/$IGOR_RUN_ID/scratch"
+  mkdir -p "runs/$IGOR_RUN_ID/inetsim/report" "$IGOR_SCRATCH_PATH" && chmod -R a+rwX "runs/$IGOR_RUN_ID"
+  docker compose -p "igor-$IGOR_RUN_ID" -f sandbox/docker-compose.yml up --abort-on-container-exit 2>&1 \
     | grep -E 'example.com|403|blocked|Warning|Unable|exited' | head -20
   echo "--- proxy.log (first 3 lines) ---"; head -3 "runs/$IGOR_RUN_ID/proxy.log" 2>&1 | cut -c1-200
   echo "--- inetsim files ---"; ls "runs/$IGOR_RUN_ID/inetsim" 2>&1

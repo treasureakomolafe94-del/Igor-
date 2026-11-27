@@ -45,6 +45,7 @@ services:
   inetsim:
     build:
       context: ./inetsim
+    image: igor-inetsim:1
     container_name: igor-inetsim-${IGOR_RUN_ID}
     networks:
       igor_net:
@@ -71,7 +72,7 @@ services:
         condition: service_started
     volumes:
       - ${IGOR_REPO_PATH}:/repo:ro
-      - ../runs/${IGOR_RUN_ID}:/runs/${IGOR_RUN_ID}
+      - ${IGOR_SCRATCH_PATH}:/scratch
     environment:
       - HTTP_PROXY=http://proxy:8080
       - HTTPS_PROXY=http://proxy:8080
