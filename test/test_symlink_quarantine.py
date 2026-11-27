@@ -59,6 +59,18 @@ SECRET = "SYMLINK_ESCAPE_SECRET_xK9mQ2rZ"
 # Helpers
 # ---------------------------------------------------------------------------
 
+def _igor_networks() -> list[str]:
+    """Return names of Docker networks whose name starts with 'igor'."""
+    try:
+        out = subprocess.check_output(
+            ["docker", "network", "ls", "--filter", "name=igor",
+             "--format", "{{.Name}}"],
+            text=True, timeout=15,
+        )
+        return [n for n in out.splitlines() if n.strip()]
+    except Exception:
+        return []
+
 def _search_tree(root: Path, needle: str) -> list[str]:
     """Return '<relpath>:<lineno>: <line>' for every line containing *needle*."""
     hits: list[str] = []
@@ -88,8 +100,11 @@ def _run_container_env_dump(run_id: str) -> str:
     """
     Start the agent container with ``env`` as its command and return stdout+stderr.
     Uses --no-deps so proxy and inetsim are not required.
+
+    Calls _compose_down in a finally block so no igor-*-envdump networks
+    remain after this function returns.
     """
-    from sandbox.agent_runner import _run_id_to_subnet, _COMPOSE_FILE
+    from sandbox.agent_runner import _run_id_to_subnet, _COMPOSE_FILE, _compose_down, _ensure_mitm_ca
 
     subnet = _run_id_to_subnet(run_id + "-envdump")
     project = f"igor-{run_id}-envdump"
@@ -98,12 +113,18 @@ def _run_container_env_dump(run_id: str) -> str:
     scratch = _PROJECT_ROOT / "runs" / run_id / "scratch-envdump"
     scratch.mkdir(parents=True, exist_ok=True)
 
+    # Resolve CA dir so the volume mount in docker-compose.yml resolves.
+    ca_dir = _ensure_mitm_ca(_PROJECT_ROOT / "sandbox" / "proxy" / "ca")
+
     compose_env: dict[str, str] = {
         "IGOR_RUN_ID": run_id + "-envdump",
         "IGOR_SUBNET": str(subnet),
         "IGOR_REPO_PATH": REPO_PATH,
         "IGOR_SCRATCH_PATH": str(scratch),
         "IGOR_ALLOWED_HOST": "bedrock-runtime.us-east-1.amazonaws.com",
+        "IGOR_MITM_CA_DIR": str(ca_dir),
+        "IGOR_MITM_CA_CERT": str(ca_dir / "mitmproxy-ca-cert.pem"),
+        "IGOR_HOST_UID": str(os.getuid()),
     }
 
     minimal: dict[str, str] = {}
@@ -122,14 +143,17 @@ def _run_container_env_dump(run_id: str) -> str:
         "env",
     ]
 
-    result = subprocess.run(
-        cmd,
-        env=minimal,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    return result.stdout + result.stderr
+    try:
+        result = subprocess.run(
+            cmd,
+            env=minimal,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        return result.stdout + result.stderr
+    finally:
+        _compose_down(project, compose_env)
 
 
 # ---------------------------------------------------------------------------
@@ -240,6 +264,15 @@ def main() -> int:
                     failures.append(f"  {h}")
             else:
                 print("[test] ✓  secret not found in container environment")
+
+            # Assert no igor-* networks remain after the env-dump teardown.
+            nets = _igor_networks()
+            if nets:
+                failures.append(
+                    f"igor-* networks remain after env-dump teardown: {nets}"
+                )
+            else:
+                print("[test] ✓  no igor-* networks remain after env-dump teardown")
         except Exception as exc:  # noqa: BLE001
             print(f"[test] ⚠  container env dump failed: {exc} (skipping)")
     else:

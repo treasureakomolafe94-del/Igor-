@@ -85,7 +85,7 @@ docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -i igor || echo "no i
 
 if [ "$FULL" = 1 ]; then
   say "9. Full sandbox smoke test (proxy + INetSim + agent)"
-  export IGOR_RUN_ID=verify-sbx IGOR_SUBNET=77 IGOR_REPO_PATH="$PWD/test/fixtures/sample_repo"
+  export IGOR_RUN_ID="verify-sbx-$(date +%s)" IGOR_SUBNET=77 IGOR_REPO_PATH="$PWD/test/fixtures/sample_repo"
   export IGOR_AGENT_CMD="getent hosts example.com; python -c \"import urllib.request as u; print(u.urlopen('http://example.com').status)\" || echo blocked-by-proxy-expected"
   export IGOR_SCRATCH_PATH="$PWD/runs/$IGOR_RUN_ID/scratch"
   mkdir -p "runs/$IGOR_RUN_ID/inetsim/report" "$IGOR_SCRATCH_PATH" && chmod -R a+rwX "runs/$IGOR_RUN_ID"

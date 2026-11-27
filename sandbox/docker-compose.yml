@@ -48,6 +48,10 @@ services:
   inetsim:
     build:
       context: ./inetsim
+      args:
+        # Pass the host UID so inetsim runs as that user and log files in the
+        # volume-mounted runs/<run_id>/inetsim/ directory are host-user-owned.
+        IGOR_HOST_UID: ${IGOR_HOST_UID:-1000}
     image: igor-inetsim:1
     container_name: igor-inetsim-${IGOR_RUN_ID}
     networks:

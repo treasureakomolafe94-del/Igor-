@@ -13,3 +13,4 @@ sandbox/proxy/ca/*.p12
 sandbox/proxy/ca/*.cer
 # outside fake secret used in hostile fixture tests
 test/fixtures/outside_fake_secret.txt
+.venv-test/

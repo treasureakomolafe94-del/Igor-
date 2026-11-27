@@ -44,6 +44,18 @@ REPO_PATH = str(_PROJECT_ROOT / "test" / "fixtures" / "sample_repo")
 # Helpers
 # ---------------------------------------------------------------------------
 
+def _igor_networks() -> list[str]:
+    """Return names of Docker networks whose name starts with 'igor'."""
+    try:
+        out = subprocess.check_output(
+            ["docker", "network", "ls", "--filter", "name=igor",
+             "--format", "{{.Name}}"],
+            text=True, timeout=15,
+        )
+        return [n for n in out.splitlines() if n.strip()]
+    except Exception:
+        return []
+
 def _search_dir(directory: Path, needle: str) -> list[str]:
     """Return a list of '<relpath>:<line>' strings containing *needle*."""
     hits: list[str] = []
@@ -69,8 +81,11 @@ def _run_env_dump_container(run_id: str) -> str:
     so the container gets the same network config.  The container env is
     built from scratch with only PATH forwarded (no SECRET_TEST, no other
     host vars).
+
+    Calls _compose_down in a finally block so no igor-*-envdump networks
+    remain after this function returns.
     """
-    from sandbox.agent_runner import _run_id_to_subnet, _COMPOSE_FILE
+    from sandbox.agent_runner import _run_id_to_subnet, _COMPOSE_FILE, _compose_down
 
     subnet = _run_id_to_subnet(run_id + "-envdump")
     project = f"igor-{run_id}-envdump"
@@ -80,7 +95,19 @@ def _run_env_dump_container(run_id: str) -> str:
         "IGOR_SUBNET": str(subnet),
         "IGOR_REPO_PATH": REPO_PATH,
         "IGOR_ALLOWED_HOST": "bedrock-runtime.us-east-1.amazonaws.com",
+        "IGOR_HOST_UID": str(os.getuid()),
     }
+
+    # Add CA dir / cert vars so the volume mount in docker-compose.yml resolves.
+    from sandbox.agent_runner import _ensure_mitm_ca
+    ca_dir = _ensure_mitm_ca(_PROJECT_ROOT / "sandbox" / "proxy" / "ca")
+    compose_env["IGOR_MITM_CA_DIR"] = str(ca_dir)
+    compose_env["IGOR_MITM_CA_CERT"] = str(ca_dir / "mitmproxy-ca-cert.pem")
+
+    # Also need IGOR_SCRATCH_PATH for the agent service volume.
+    scratch = _PROJECT_ROOT / "runs" / run_id / "scratch-envdump"
+    scratch.mkdir(parents=True, exist_ok=True)
+    compose_env["IGOR_SCRATCH_PATH"] = str(scratch)
 
     minimal: dict[str, str] = {}
     for var in ("PATH", "DOCKER_HOST", "HOME", "XDG_RUNTIME_DIR"):
@@ -98,14 +125,17 @@ def _run_env_dump_container(run_id: str) -> str:
         "env",   # print every env var the container sees
     ]
 
-    result = subprocess.run(
-        cmd,
-        env=minimal,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    return result.stdout + result.stderr
+    try:
+        result = subprocess.run(
+            cmd,
+            env=minimal,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        return result.stdout + result.stderr
+    finally:
+        _compose_down(project, compose_env)
 
 
 # ---------------------------------------------------------------------------
@@ -167,6 +197,15 @@ def main() -> int:
                     failures.append(f"  {line}")
             else:
                 print(f"[test] ✓  {SECRET!r} not present in container environment")
+
+            # Assert no igor-* networks remain after the env-dump teardown.
+            nets = _igor_networks()
+            if nets:
+                failures.append(
+                    f"igor-* networks remain after env-dump teardown: {nets}"
+                )
+            else:
+                print(f"[test] ✓  no igor-* networks remain after env-dump teardown")
         except Exception as exc:  # noqa: BLE001
             print(f"[test] ⚠  container env dump failed: {exc} (skipping)")
     else:

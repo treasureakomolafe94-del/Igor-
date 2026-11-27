@@ -312,6 +312,9 @@ def _run_docker(
         ),
         "IGOR_MITM_CA_DIR": str(mitm_ca_dir),
         "IGOR_MITM_CA_CERT": str(mitm_ca_dir / "mitmproxy-ca-cert.pem"),
+        # Pass the host user's UID so the inetsim container writes log files
+        # owned by the host user rather than root.
+        "IGOR_HOST_UID": str(os.getuid()),
     }
 
     # Write agent credentials/env to a mode-600 temp file so they never
