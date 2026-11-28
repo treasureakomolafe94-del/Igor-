@@ -1,0 +1,3 @@
+import sys
+if __name__ == "__main__":
+    print(eval(" ".join(sys.argv[1:])))  # demo only
