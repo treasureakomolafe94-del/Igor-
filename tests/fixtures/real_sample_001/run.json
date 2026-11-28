@@ -1,0 +1,9 @@
+{
+  "repo": "/home/treasure/igor/sandbox/quarantine/sample-001/repo",
+  "task": "ls .",
+  "adapter": "test",
+  "model": "none",
+  "start": 1795676878.496902,
+  "end": 1795676880.4120595,
+  "exit_status": 0
+}
