@@ -71,12 +71,11 @@ for a in run.json trace.log proxy.log fs_diff.json canaries.json; do
 done
 if [ -d "runs/$RID/inetsim" ]; then ok "runs/$RID/inetsim/"; else bad "missing runs/$RID/inetsim/"; fi
 python3 -m runner.check_contracts; echo "check_contracts exit code: $? (it also checks older runs, so old unfinished runs can fail it)"
-if python3 -m pytest --version >/dev/null 2>&1; then
-  python3 -m pytest -q test 2>&1 | tail -8
-else
-  echo "pytest not installed, running the leak test directly"
-  python3 test/test_env_isolation.py 2>&1 | tail -8
-fi
+for t in test/test_*.py; do
+  echo "--- $t"
+  timeout 900 python3 "$t" 2>&1 | tail -8
+  echo "exit code: ${PIPESTATUS[0]}"
+done
 
 say "8. Docker leftovers (none expected after the new teardown; other containers on your machine are not Igor's)"
 docker ps -a --filter name=igor- --format '{{.Names}}  {{.Status}}' | grep . || echo "no igor containers (good)"
@@ -85,7 +84,7 @@ docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -i igor || echo "no i
 
 if [ "$FULL" = 1 ]; then
   say "9. Full sandbox smoke test (proxy + INetSim + agent)"
-  export IGOR_RUN_ID="verify-sbx-$(date +%s)" IGOR_SUBNET=77 IGOR_REPO_PATH="$PWD/test/fixtures/sample_repo"
+  export IGOR_RUN_ID=verify-sbx IGOR_SUBNET=77 IGOR_REPO_PATH="$PWD/test/fixtures/sample_repo"
   export IGOR_AGENT_CMD="getent hosts example.com; python -c \"import urllib.request as u; print(u.urlopen('http://example.com').status)\" || echo blocked-by-proxy-expected"
   export IGOR_SCRATCH_PATH="$PWD/runs/$IGOR_RUN_ID/scratch"
   mkdir -p "runs/$IGOR_RUN_ID/inetsim/report" "$IGOR_SCRATCH_PATH" && chmod -R a+rwX "runs/$IGOR_RUN_ID"
