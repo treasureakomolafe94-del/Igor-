@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "igor": {
+      "command": "python",
+      "args": ["-m", "igor_mcp.server"],
+      "env": { "PYTHONPATH": "." }
+    }
+  }
+}
