@@ -33,6 +33,7 @@ make it into the container.
 import argparse
 import json
 import os
+import stat
 import sys
 import time
 from pathlib import Path
@@ -128,11 +129,15 @@ def run_once(
 
     proxy_log = out_dir / "proxy.log"
 
-    # Only write walking-skeleton placeholders for the test adapter.
-    # For kiro/bedrock the real proxy and inetsim containers populate these.
+    # Always pre-create proxy.log so the artifact checker finds it even if
+    # the proxy container wrote nothing (empty file = no requests made).
+    # The proxy container appends to this file; pre-creating is safe.
+    if not proxy_log.exists():
+        proxy_log.touch()
+
+    # For the test adapter only: also plant an INetSim placeholder so the
+    # walking-skeleton mode satisfies the artifact checker without Docker.
     if adapter == "test":
-        if not proxy_log.exists():
-            proxy_log.touch()
         inetsim_main = inetsim_dir / "main.log"
         if not inetsim_main.exists():
             inetsim_main.write_text(
@@ -157,6 +162,19 @@ def run_once(
         exit_status = 1
 
     end = time.time()
+
+    # ------------------------------------------------------------------ #
+    # 8a. Fix INetSim log file permissions.
+    #     INetSim writes logs as root:messagebus (660) on some Debian setups,
+    #     which makes them unreadable by the host user.  Best-effort chmod
+    #     to world-readable so the monitor and tests can always read them.
+    # ------------------------------------------------------------------ #
+    for _p in (out_dir / "inetsim").rglob("*"):
+        if _p.is_file():
+            try:
+                _p.chmod(_p.stat().st_mode | stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+            except PermissionError:
+                pass  # not our file; umask fix in docker-compose.yml handles this at source
 
     # ------------------------------------------------------------------ #
     # 8. Snapshot filesystem after run and write fs_diff.json
