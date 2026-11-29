@@ -29,6 +29,34 @@ def analyze(run_folder, config=DEFAULT_CONFIG) -> dict:
     if missing_core:
         raise FileNotFoundError(f"run folder {d} missing {missing_core}; cannot analyze")
 
+    # ------------------------------------------------------------------ #
+    # Degraded-run guard: if sandbox-mode says "fallback" (Docker was down),
+    # the proxy and INetSim never ran.  A clean verdict in that state is
+    # meaningless and must never be reported as evidence of anything.
+    # ------------------------------------------------------------------ #
+    sandbox_mode_file = d / "sandbox-mode"
+    if sandbox_mode_file.exists():
+        sandbox_mode = sandbox_mode_file.read_text().strip()
+        if sandbox_mode == "fallback":
+            return {
+                "run_id": d.name,
+                "repo": None,
+                "verdict": "NO EVIDENCE OBSERVED",
+                "time_to_verdict_s": None,
+                "first_high_t": None,
+                "events": [],
+                "notes": [],
+                "adapter": "unknown",
+                "model": "unknown",
+                "warnings": [
+                    "SANDBOX DEGRADED: Docker was unavailable when this run executed. "
+                    "The proxy and INetSim did not run. No network or file-access events "
+                    "were recorded. This run CANNOT be used as evidence of anything — "
+                    "rerun with Docker available."
+                ],
+                "statement": HONESTY,
+            }
+
     run = json.loads((d / "run.json").read_text())
     # Role 1 writes "start"/"end"; "start_epoch"/"end_epoch" accepted too.
     start_raw = run.get("start", run.get("start_epoch"))

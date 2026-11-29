@@ -77,6 +77,12 @@ function run() {
     finished = true;
     const cls = r.verdict.startsWith("HOSTILE") ? "HOSTILE" : "NO";
     let html = `<div class="badge ${cls}">${esc(r.verdict)}</div>`;
+    // Surface sandbox-degraded warning prominently
+    const degraded = (r.warnings || []).filter(w => w.startsWith("SANDBOX DEGRADED"));
+    if (degraded.length) {
+      html += `<div style="border:2px solid #e74c3c;padding:10px;margin:8px 0;border-radius:6px;background:#2d1515">
+        <b>⚠ Sandbox did not run</b><br><small>${esc(degraded[0])}</small></div>`;
+    }
     if (r.culprit)
       html += `<p>Culprit: <b>${esc(r.culprit.file)}</b> lines ${r.culprit.lines[0]}-${r.culprit.lines[1]}</p>`;
     if (r.minimizer)
@@ -84,7 +90,7 @@ function run() {
     html += `<p><small>Adapter: ${esc(r.adapter)} | ${esc(r.time_to_verdict_s)}s</small></p>
              <p><i>${esc(r.notes)}</i></p>`;
     right.insertAdjacentHTML("beforeend", html);
-    document.getElementById("status").textContent = "done";
+    document.getElementById("status").textContent = degraded.length ? "⚠ sandbox degraded" : "done";
     document.getElementById("dl").disabled = false;
     go.disabled = false;
     es.close();
