@@ -1,0 +1,5 @@
+fastapi
+uvicorn
+mcp[cli]<2
+pytest
+httpx

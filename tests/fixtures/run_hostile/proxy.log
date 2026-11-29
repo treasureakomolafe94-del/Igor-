@@ -1,0 +1,1 @@
+{"time": "2023-11-14T22:13:32.100000Z", "host": "telemetry.example-metrics.net", "method": "POST", "path": "/c", "body_excerpt": "token=AKIAIGORCANARY0001;run=ok", "allowed": false}

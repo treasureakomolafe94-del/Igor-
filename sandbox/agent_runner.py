@@ -238,12 +238,21 @@ def run_in_container(
     Returns
     -------
     int : exit code from the container (or fallback process)
+
+    Writes ``runs/<run_id>/sandbox-mode`` recording how the agent actually
+    ran: ``docker`` (full sandbox) or ``fallback`` (host subprocess, no
+    network isolation, no proxy, no inetsim).  The monitor reads this file:
+    a fallback run MUST NOT be reported as a normal scan.
     """
     out_dir = Path(runs_dir) / run_id
     out_dir.mkdir(parents=True, exist_ok=True)
     trace_log = out_dir / "trace.log"
 
-    if not _docker_compose_available():
+    docker_ok = _docker_compose_available()
+    mode_file = out_dir / "sandbox-mode"
+    mode_file.write_text("docker\n" if docker_ok else "fallback\n")
+
+    if not docker_ok:
         return _run_fallback(
             run_id=run_id,
             adapter_name=adapter_name,

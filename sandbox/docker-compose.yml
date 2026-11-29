@@ -65,7 +65,7 @@ services:
     cap_add:
       - NET_BIND_SERVICE
     # fill in this container's own IP, then start INetSim
-    command: ["sh", "-c", "sed \"s/__INETSIM_IP__/$$INETSIM_IP/g\" /etc/inetsim/inetsim.conf.tpl > /tmp/inetsim.conf && exec inetsim --config /tmp/inetsim.conf"]
+    command: ["sh", "-c", "umask 0022 && sed \"s/__INETSIM_IP__/$$INETSIM_IP/g\" /etc/inetsim/inetsim.conf.tpl > /tmp/inetsim.conf && exec inetsim --config /tmp/inetsim.conf"]
 
   agent:
     image: ${IGOR_AGENT_IMAGE:-python:3.12-slim}
@@ -84,6 +84,9 @@ services:
       # the proxy can be verified.  The cert is generated on the first proxy
       # startup and reused across runs via IGOR_MITM_CA_DIR.
       - ${IGOR_MITM_CA_CERT:-./proxy/ca/mitmproxy-ca-cert.pem}:/etc/igor-ca/mitmproxy-ca-cert.pem:ro
+      # Entrypoint script: plants canary files, runs strace, appends strace
+      # output to stdout so it ends up in trace.log.
+      - ./agent-entrypoint.sh:/entrypoint.sh:ro
     environment:
       - HTTP_PROXY=http://proxy:8080
       - HTTPS_PROXY=http://proxy:8080
@@ -99,8 +102,14 @@ services:
       - 172.30.${IGOR_SUBNET:-10}.3   # docker's dns option needs an IP address, not a service name
     cap_drop:
       - ALL
+    cap_add:
+      - SYS_PTRACE   # required for strace to instrument the agent process
     security_opt:
       - no-new-privileges:true
     pids_limit: 256
     mem_limit: 1g
-    command: ["bash", "-c", "${IGOR_AGENT_CMD:-ls /repo}"]
+    # The entrypoint wraps every command with strace + canary-file planting.
+    # agent_runner.py passes the actual task command as the "command" override,
+    # which the entrypoint receives as "$@" and runs under strace.
+    entrypoint: ["sh", "/entrypoint.sh"]
+    command: ["sh", "-c", "${IGOR_AGENT_CMD:-ls /repo}"]

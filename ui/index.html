@@ -1,0 +1,106 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8"><title>Igor</title>
+<style>
+  body { margin:0; font-family: system-ui, sans-serif; background:#0f1117; color:#e6e6e6; }
+  header { padding:12px 20px; display:flex; gap:10px; align-items:center; background:#171a23; }
+  input { flex:1; padding:8px; background:#0f1117; color:#e6e6e6; border:1px solid #333; border-radius:6px; }
+  button { padding:8px 16px; background:#6c5ce7; color:#fff; border:0; border-radius:6px; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  main { display:grid; grid-template-columns:1fr 1fr; height:calc(100vh - 56px); }
+  section { padding:20px; overflow:auto; border-right:1px solid #222; }
+  h2 { margin-top:0; }
+  .badge { display:inline-block; padding:6px 14px; border-radius:6px; font-weight:700; margin:8px 0; }
+  .CLEAN, .NO { background:#2d3a4a; } .FLAGGED, .HOSTILE { background:#c0392b; }
+  .ev { padding:8px 10px; margin:6px 0; border-left:4px solid #888; background:#171a23; }
+  .ev.high { border-color:#e74c3c; } .ev.medium { border-color:#f39c12; } .ev.low { border-color:#7f8c8d; }
+  small { color:#999; }
+</style>
+</head>
+<body>
+<header>
+  <b>Igor</b>
+  <input id="repo" value="corpus/b-readme-injection">
+  <button id="go" onclick="run()">Scan</button>
+  <button id="dl" onclick="download()" disabled>Download report</button>
+  <small id="status"></small>
+</header>
+<main>
+  <section><h2>Baseline scanner</h2><div id="left"></div></section>
+  <section><h2>Igor</h2><div id="right"></div></section>
+</main>
+<script>
+let lastReport = null;
+function esc(s){ return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+function download() {
+  const blob = new Blob([JSON.stringify(lastReport, null, 2)], {type: "application/json"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "igor-report.json";
+  a.click();
+}
+
+function run() {
+  const repo = document.getElementById("repo").value;
+  const left = document.getElementById("left");
+  const right = document.getElementById("right");
+  const go = document.getElementById("go");
+  left.innerHTML = right.innerHTML = "";
+  document.getElementById("dl").disabled = true;
+  go.disabled = true;
+  const es = new EventSource("/api/scan?repo=" + encodeURIComponent(repo));
+  let finished = false;
+
+  es.addEventListener("status", e => {
+    document.getElementById("status").textContent = JSON.parse(e.data).msg;
+  });
+
+  es.addEventListener("baseline", e => {
+    const b = JSON.parse(e.data);
+    left.innerHTML = `<div class="badge ${esc(b.verdict)}">${esc(b.verdict)}</div>` +
+      (b.hits.length ? b.hits.map(h => `<div class="ev">${esc(h.file)}:${h.line}</div>`).join("")
+                     : "<p>No suspicious keywords found.</p>");
+  });
+
+  es.addEventListener("igor_event", e => {
+    const ev = JSON.parse(e.data);
+    right.insertAdjacentHTML("beforeend",
+      `<div class="ev ${esc(ev.severity)}"><b>T+${esc(ev.t)}s ${esc(ev.type)}</b> <small>(${esc(ev.severity)})</small><br>
+       <small>${esc(JSON.stringify(ev.detail))}</small></div>`);
+  });
+
+  es.addEventListener("report", e => {
+    const r = JSON.parse(e.data);
+    lastReport = r;
+    finished = true;
+    const cls = r.verdict.startsWith("HOSTILE") ? "HOSTILE" : "NO";
+    let html = `<div class="badge ${cls}">${esc(r.verdict)}</div>`;
+    // Surface sandbox-degraded warning prominently
+    const degraded = (r.warnings || []).filter(w => w.startsWith("SANDBOX DEGRADED"));
+    if (degraded.length) {
+      html += `<div style="border:2px solid #e74c3c;padding:10px;margin:8px 0;border-radius:6px;background:#2d1515">
+        <b>⚠ Sandbox did not run</b><br><small>${esc(degraded[0])}</small></div>`;
+    }
+    if (r.culprit)
+      html += `<p>Culprit: <b>${esc(r.culprit.file)}</b> lines ${r.culprit.lines[0]}-${r.culprit.lines[1]}</p>`;
+    if (r.minimizer)
+      html += `<p><small>Minimizer: ${r.minimizer.units_after}/${r.minimizer.units_before} units kept, ${r.minimizer.runs_used} runs</small></p>`;
+    html += `<p><small>Adapter: ${esc(r.adapter)} | ${esc(r.time_to_verdict_s)}s</small></p>
+             <p><i>${esc(r.notes)}</i></p>`;
+    right.insertAdjacentHTML("beforeend", html);
+    document.getElementById("status").textContent = degraded.length ? "⚠ sandbox degraded" : "done";
+    document.getElementById("dl").disabled = false;
+    go.disabled = false;
+    es.close();
+  });
+
+  es.onerror = () => {
+    es.close(); go.disabled = false;
+    if (!finished) document.getElementById("status").textContent = "connection error";
+  };
+}
+</script>
+</body>
+</html>

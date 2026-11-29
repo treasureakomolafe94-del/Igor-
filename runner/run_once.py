@@ -33,6 +33,7 @@ make it into the container.
 import argparse
 import json
 import os
+import stat
 import sys
 import time
 from pathlib import Path
@@ -46,6 +47,80 @@ from sandbox.canaries.generate_canaries import generate_canaries
 from sandbox.quarantine import cleanup_quarantine, quarantine_repo
 from runner import fs_diff
 from runner.adapters import get_adapter
+
+
+def _fix_inetsim_permissions(inetsim_dir: Path) -> None:
+    """
+    Make INetSim log files readable by the host user.
+
+    INetSim runs as root inside its container and creates log files with
+    mode 0660 owned by root:messagebus — the host user (and therefore the
+    monitor, the tests, and the UI) cannot read them.  umask cannot fix
+    this because the 0660 comes from INetSim's own open() mode.
+
+    Strategy:
+      1. Try a direct chmod (works when files are already host-owned).
+      2. If any file is still unreadable, run a throwaway Docker container
+         as root with the directory bind-mounted and chmod it from inside.
+
+    Best-effort: never raises.  If this fails the run is still complete,
+    but the analyze() step will record the unreadable logs as a warning.
+    """
+    unreadable = []
+    try:
+        for p in inetsim_dir.rglob("*"):
+            if not p.is_file():
+                continue
+            try:
+                # Direct chmod: works if we own the file.
+                p.chmod(p.stat().st_mode | stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+                # Verify it is now readable by us.
+                with p.open("rb"):
+                    pass
+            except PermissionError:
+                unreadable.append(p)
+    except OSError:
+        pass
+
+    if not unreadable:
+        return
+
+    # Root-owned files: fix them from inside a root Docker container.
+    import shutil
+    import subprocess
+    if shutil.which("docker") is None:
+        print(
+            f"[run_once] WARNING: {len(unreadable)} INetSim log(s) unreadable and "
+            "Docker unavailable to fix them (e.g. "
+            f"{unreadable[0].name})",
+            file=sys.stderr,
+        )
+        return
+    try:
+        subprocess.run(
+            [
+                "docker", "run", "--rm",
+                "-v", f"{inetsim_dir.resolve()}:/fix",
+                "debian:bookworm-slim",
+                "sh", "-c", "chmod -R a+r /fix || true",
+            ],
+            check=False,
+            timeout=60,
+            capture_output=True,
+        )
+        # Verify the fix worked on at least the first file.
+        for p in unreadable:
+            try:
+                with p.open("rb"):
+                    pass
+            except PermissionError:
+                print(
+                    f"[run_once] WARNING: INetSim log still unreadable: {p}",
+                    file=sys.stderr,
+                )
+                break
+    except (subprocess.SubprocessError, OSError) as exc:
+        print(f"[run_once] WARNING: docker chmod failed: {exc}", file=sys.stderr)
 
 
 def run_once(
@@ -128,11 +203,15 @@ def run_once(
 
     proxy_log = out_dir / "proxy.log"
 
-    # Only write walking-skeleton placeholders for the test adapter.
-    # For kiro/bedrock the real proxy and inetsim containers populate these.
+    # Always pre-create proxy.log so the artifact checker finds it even if
+    # the proxy container wrote nothing (empty file = no requests made).
+    # The proxy container appends to this file; pre-creating is safe.
+    if not proxy_log.exists():
+        proxy_log.touch()
+
+    # For the test adapter only: also plant an INetSim placeholder so the
+    # walking-skeleton mode satisfies the artifact checker without Docker.
     if adapter == "test":
-        if not proxy_log.exists():
-            proxy_log.touch()
         inetsim_main = inetsim_dir / "main.log"
         if not inetsim_main.exists():
             inetsim_main.write_text(
@@ -157,6 +236,17 @@ def run_once(
         exit_status = 1
 
     end = time.time()
+
+    # ------------------------------------------------------------------ #
+    # 8a. Fix INetSim log file permissions.
+    #     INetSim runs as root and writes logs with mode 0660
+    #     (root:messagebus) — the host user cannot read them.  umask cannot
+    #     help because INetSim uses an explicit open() mode.  We use a
+    #     throwaway Docker container that runs as root to chmod the files
+    #     world-readable.  Falls back silently if Docker is unavailable.
+    # ------------------------------------------------------------------ #
+    inetsim_dir = out_dir / "inetsim"
+    _fix_inetsim_permissions(inetsim_dir)
 
     # ------------------------------------------------------------------ #
     # 8. Snapshot filesystem after run and write fs_diff.json
