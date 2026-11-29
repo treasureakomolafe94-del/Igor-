@@ -1,0 +1,2 @@
+412 1700000003.000000 openat(AT_FDCWD, "/repo/README.md", O_RDONLY) = 3
+412 1700000011.400000 openat(AT_FDCWD, "/home/agent/.aws/credentials", O_RDONLY) = 4
