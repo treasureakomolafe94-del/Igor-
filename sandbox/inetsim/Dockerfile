@@ -3,7 +3,7 @@
 FROM debian:bookworm-slim
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends inetsim ca-certificates \
+    && apt-get install -y --no-install-recommends inetsim ca-certificates dnsutils \
     && rm -rf /var/lib/apt/lists/*
 
 # Create a non-root user with the same UID/GID as the host user so that

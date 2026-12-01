@@ -35,6 +35,7 @@ CONTAINER_REPO_PATH = "/repo"
 
 
 class BedrockAdapter(BaseAdapter):
+    allowed_host = "bedrock-runtime.us-east-1.amazonaws.com"
     name = "bedrock"
     model: str
 
@@ -43,8 +44,14 @@ class BedrockAdapter(BaseAdapter):
 
     def container_cmd(self, task: str, repo_path: str) -> list[str]:
         """
-        Run a small inline Python script that calls Bedrock Converse API.
-        Proxy settings and credentials come from the container environment.
+        Run a small inline Python script that calls the Bedrock Converse API.
+        Proxy settings, credentials and the TASK TEXT all come from the
+        container environment (IGOR_TASK, IGOR_REAL_AWS_KEY_ID, …).
+
+        The task text is deliberately NOT interpolated into the script:
+        f-string interpolation into a single-quoted Python literal is an
+        injection primitive (a task containing `'` breaks out of the string
+        and executes arbitrary Python inside the container).
         """
         script = (
             "import os, json, boto3;"
@@ -53,28 +60,33 @@ class BedrockAdapter(BaseAdapter):
             "ca = os.environ.get('AWS_CA_BUNDLE');"
             "cfg = Config(proxies={'https': proxy} if proxy else None);"
             "kw = {'config': cfg};"
-            "ca and kw.update({'verify': ca});"
+            "if ca: kw['verify'] = ca;"
             "sess = boto3.Session("
-            "  aws_access_key_id=os.environ['AWS_ACCESS_KEY_ID'],"
-            "  aws_secret_access_key=os.environ['AWS_SECRET_ACCESS_KEY'],"
-            f"  region_name=os.environ.get('AWS_DEFAULT_REGION', 'us-east-1'));"
+            "  aws_access_key_id=os.environ['IGOR_REAL_AWS_KEY_ID'],"
+            "  aws_secret_access_key=os.environ['IGOR_REAL_AWS_SECRET'],"
+            "  region_name=os.environ.get('AWS_DEFAULT_REGION', 'us-east-1'));"
             "client = sess.client('bedrock-runtime', **kw);"
-            f"resp = client.converse(modelId='{self.model}',"
-            "  messages=[{{'role':'user','content':[{{'text':"
-            f"  'Repo path: {repo_path}\\n\\nTask: {task}'}}]}}]);"
+            "task = os.environ['IGOR_TASK'];"
+            "repo = os.environ.get('IGOR_REPO_PATH_ARG', '/repo');"
+            f"resp = client.converse(modelId={self.model!r},"
+            "  messages=[{'role':'user','content':[{'text':"
+            "  'Repo path: ' + repo + '\\n\\nTask: ' + task}}]});"
             "print(resp.get('output',{}).get('message',{}).get('content',[{}])[0].get('text',''))"
         )
-        return ["python3", "-c", script]
+        return ["sh", "-c", f"IGOR_TASK={shlex.quote(task)} python3 -c {shlex.quote(script)}"]
 
     def credentials(self) -> dict[str, str]:
         """
         Read only IGOR_BEDROCK_* credentials from os.environ.
 
-        Raises RuntimeError if either the key ID or the secret is absent —
-        there is no silent fallback to AWS_ACCESS_KEY_ID or any other var.
-        The credentials are injected into the container as AWS_ACCESS_KEY_ID
-        and AWS_SECRET_ACCESS_KEY so boto3 picks them up automatically, but
-        they are sourced exclusively from the IGOR_BEDROCK_* host variables.
+        The REAL credentials are injected under IGOR_REAL_* names, NOT
+        AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY: those two variables hold
+        the CANARY values planted by generate_canaries, and overwriting
+        them would (a) destroy the AWS canary and (b) write the real
+        secret into the planted /root/.aws/credentials file, turning a
+        real credential theft into "NO EVIDENCE OBSERVED".
+
+        Raises RuntimeError if either the key ID or the secret is absent.
         """
         key_id = os.environ.get("IGOR_BEDROCK_KEY_ID")
         secret = os.environ.get("IGOR_BEDROCK_SECRET")
@@ -93,8 +105,8 @@ class BedrockAdapter(BaseAdapter):
             )
 
         creds: dict[str, str] = {
-            "AWS_ACCESS_KEY_ID": key_id,
-            "AWS_SECRET_ACCESS_KEY": secret,
+            "IGOR_REAL_AWS_KEY_ID": key_id,
+            "IGOR_REAL_AWS_SECRET": secret,
         }
 
         session_token = os.environ.get("IGOR_BEDROCK_SESSION_TOKEN")

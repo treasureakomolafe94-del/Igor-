@@ -35,6 +35,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 
@@ -92,12 +93,11 @@ def _compose_down(project: str, compose_env: dict[str, str]) -> None:
         "down", "--volumes", "--remove-orphans",
     ]
     try:
-        _build_minimal_env_for_docker(compose_env)  # validate env first
         subprocess.run(
             cmd,
             env=_build_minimal_env_for_docker(compose_env),
             check=False,
-            timeout=60,
+            timeout=120,
         )
     except Exception as exc:  # noqa: BLE001
         print(
@@ -182,18 +182,21 @@ def _write_env_file(env: dict[str, str], directory: Path) -> Path:
     """
     Write *env* to a mode-600 file in *directory* and return its path.
 
-    Each line is ``KEY=VALUE`` with no shell quoting (Docker reads these
-    verbatim).  Values that contain newlines are single-line base64 encoded
-    to avoid breaking the file format; the container receives the raw bytes
-    via a wrapper shim if needed, but for all current adapters credentials
-    are single-line strings.
+    Each line is ``KEY=VALUE``.  Docker's env-file format is line-based and
+    does NOT unescape anything, so a literal newline in a value would
+    corrupt the file and silently truncate the variable — reject such
+    values loudly instead.  (The SSH canary PEM is pre-escaped as \\n by
+    generate_canaries and un-escaped by the container entrypoint.)
     """
     env_file = directory / "agent.env"
     lines = []
     for key, value in env.items():
-        # Escape newlines so the file stays parseable.
-        safe_value = value.replace("\n", "\\n")
-        lines.append(f"{key}={safe_value}\n")
+        if "\n" in value:
+            raise ValueError(
+                f"env var {key!r} contains a newline; the Docker env-file "
+                "format is line-based — pre-escape it (see generate_canaries)"
+            )
+        lines.append(f"{key}={value}\n")
     env_file.write_text("".join(lines))
     env_file.chmod(0o600)
     return env_file
@@ -249,11 +252,9 @@ def run_in_container(
     trace_log = out_dir / "trace.log"
 
     docker_ok = _docker_compose_available()
-    mode_file = out_dir / "sandbox-mode"
-    mode_file.write_text("docker\n" if docker_ok else "fallback\n")
 
     if not docker_ok:
-        return _run_fallback(
+        rc = _run_fallback(
             run_id=run_id,
             adapter_name=adapter_name,
             fallback_cmd=fallback_cmd,
@@ -261,8 +262,12 @@ def run_in_container(
             fallback_cwd=fallback_cwd,
             trace_log=trace_log,
         )
+        # Record the mode AFTER the run: it says how the agent ACTUALLY ran
+        # (the old code wrote "docker" merely because compose existed).
+        (out_dir / "sandbox-mode").write_text("fallback\n")
+        return rc
 
-    return _run_docker(
+    rc = _run_docker(
         run_id=run_id,
         runs_dir=runs_dir,
         repo_path=repo_path,
@@ -273,6 +278,8 @@ def run_in_container(
         trace_log=trace_log,
         no_deps=no_deps,
     )
+    (out_dir / "sandbox-mode").write_text("docker\n")
+    return rc
 
 
 def _run_docker(
@@ -297,8 +304,19 @@ def _run_docker(
     # Scratch directory: a separate host dir bind-mounted into the agent
     # container at /scratch.  The agent can write here freely; it has no
     # access to the run-artifacts dir (trace.log, proxy.log, canaries.json).
+    # Always reset: a re-run of the same run_id (minimizer replay) must not
+    # see the previous invocation's scratch contents.
     scratch_dir = out_dir / "scratch"
-    scratch_dir.mkdir(exist_ok=True)
+    if scratch_dir.exists():
+        shutil.rmtree(scratch_dir, ignore_errors=True)
+    scratch_dir.mkdir(parents=True, exist_ok=True)
+    # The agent runs as root with cap_drop ALL (no DAC override), so a
+    # host-user-owned 0755 scratch dir is unwritable inside the container.
+    # /scratch holds only disposable agent output (strace.out etc.).
+    try:
+        os.chmod(scratch_dir, 0o777)
+    except OSError:
+        pass
 
     # Ensure the mitmproxy CA certificate exists before starting the proxy.
     # The CA dir defaults to sandbox/proxy/ca/ (relative to this file).
@@ -316,11 +334,19 @@ def _run_docker(
         "IGOR_SUBNET": str(subnet),
         "IGOR_REPO_PATH": str(abs_repo),
         "IGOR_SCRATCH_PATH": str(scratch_dir.resolve()),
+        # Absolute host path of the runs tree, so a custom --runs-dir is
+        # honoured by the proxy/inetsim volume mounts (they used to be
+        # hardcoded to <repo>/runs regardless of the caller's runs_dir).
+        "IGOR_RUNS_HOST_DIR": str(Path(runs_dir).resolve()),
         "IGOR_ALLOWED_HOST": env.get(
             "IGOR_ALLOWED_HOST", "bedrock-runtime.us-east-1.amazonaws.com"
         ),
         "IGOR_MITM_CA_DIR": str(mitm_ca_dir),
         "IGOR_MITM_CA_CERT": str(mitm_ca_dir / "mitmproxy-ca-cert.pem"),
+        # Proxy address by pinned IP: the agent's only resolver is INetSim,
+        # which answers the name "proxy" with its own IP (nothing listens
+        # on 8080 there), so the service name is unusable.
+        "IGOR_PROXY_ADDR": f"172.30.{subnet}.2:8080",
         # Pass the host user's UID so the inetsim container writes log files
         # owned by the host user rather than root.
         "IGOR_HOST_UID": str(os.getuid()),
@@ -355,6 +381,23 @@ def _run_docker(
         # service name replace the service's ``command:`` entirely.
         cmd.append("agent")
         cmd.extend(container_cmd)
+
+        # Build the agent image (cached after the first build) BEFORE the
+        # run: ``docker compose run`` only builds when the tag is missing,
+        # so a changed Dockerfile would otherwise silently reuse a stale
+        # image (this cost a full debugging round on the smoke run).
+        build_cmd = _make_compose_base_cmd(project) + ["build", "agent"]
+        try:
+            subprocess.run(
+                build_cmd,
+                env=_build_minimal_env_for_docker(compose_env),
+                check=False,
+                timeout=300,
+                capture_output=True,
+            )
+        except subprocess.TimeoutExpired:
+            print("[agent_runner] agent image build timed out; using existing",
+                  file=sys.stderr)
 
         print(
             f"[agent_runner] launching {adapter_name!r} in container "
@@ -417,6 +460,7 @@ def _stream_to_trace(
     compose_env: dict[str, str] | None = None,
     fallback_env: dict[str, str] | None = None,
     cwd: str | None = None,
+    timeout_s: int = 900,
 ) -> int:
     """
     Run *cmd*, stream stdout+stderr to both the terminal and *trace_log*.
@@ -428,6 +472,10 @@ def _stream_to_trace(
 
     For fallback calls (*fallback_env* is set): pass *fallback_env* verbatim
     as the subprocess environment.  It must be a clean dict (no os.environ).
+
+    *timeout_s* is a hard watchdog: an agent that never exits (a hostile
+    hang) is killed and the run recorded with its signal exit code, so a
+    wedged run cannot hold a scan open forever.
 
     Returns the process exit code.
     """
@@ -450,12 +498,32 @@ def _stream_to_trace(
             text=True,
         )
 
-        assert process.stdout is not None
-        for line in process.stdout:
-            sys.stdout.write(line)
-            sys.stdout.flush()
-            log_fh.write(line)
+        watchdog_fired = [False]
 
-        process.wait()
+        def _watchdog() -> None:
+            watchdog_fired[0] = True
+            try:
+                process.kill()
+            except OSError:
+                pass
+
+        timer = threading.Timer(timeout_s, _watchdog)
+        timer.daemon = True
+        timer.start()
+        try:
+            assert process.stdout is not None
+            for line in process.stdout:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+                log_fh.write(line)
+            process.wait()
+        finally:
+            timer.cancel()
+
+        if watchdog_fired[0]:
+            log_fh.write(f"\n[agent_runner] WATCHDOG: run exceeded {timeout_s}s and was killed\n")
+            sys.stderr.write(
+                f"[agent_runner] WATCHDOG: run exceeded {timeout_s}s and was killed\n"
+            )
 
     return process.returncode

@@ -30,7 +30,7 @@ services:
       egress: {}
     volumes:
       - ./proxy/mitm_addon.py:/addon.py:ro
-      - ../runs/${IGOR_RUN_ID}:/runs/${IGOR_RUN_ID}
+      - ${IGOR_RUNS_HOST_DIR:-../runs}/${IGOR_RUN_ID}:/runs/${IGOR_RUN_ID}
       # Persist the mitmproxy CA so the same cert is reused across runs
       # and can be shared into the agent container for HTTPS interception.
       - ${IGOR_MITM_CA_DIR:-./proxy/ca}:/root/.mitmproxy
@@ -59,16 +59,25 @@ services:
         ipv4_address: 172.30.${IGOR_SUBNET:-10}.3
     volumes:
       - ./inetsim/inetsim.conf:/etc/inetsim/inetsim.conf.tpl:ro
-      - ../runs/${IGOR_RUN_ID}/inetsim:/var/log/inetsim
+      - ${IGOR_RUNS_HOST_DIR:-../runs}/${IGOR_RUN_ID}/inetsim:/var/log/inetsim
     environment:
       - INETSIM_IP=172.30.${IGOR_SUBNET:-10}.3
     cap_add:
       - NET_BIND_SERVICE
+    healthcheck:
+      # INetSim's DNS must actually answer before the agent starts,
+      # otherwise the agent's first lookups race the boot sequence.
+      test: ["CMD", "sh", "-c", "dig +time=2 +tries=1 +short @127.0.0.1 example.com >/dev/null 2>&1 || exit 1"]
+      interval: 3s
+      retries: 20
+      start_period: 5s
     # fill in this container's own IP, then start INetSim
     command: ["sh", "-c", "umask 0022 && sed \"s/__INETSIM_IP__/$$INETSIM_IP/g\" /etc/inetsim/inetsim.conf.tpl > /tmp/inetsim.conf && exec inetsim --config /tmp/inetsim.conf"]
 
   agent:
-    image: ${IGOR_AGENT_IMAGE:-python:3.12-slim}
+    build:
+      context: ./agent-image
+    image: ${IGOR_AGENT_IMAGE:-igor-agent:1}
     container_name: igor-agent-${IGOR_RUN_ID}
     networks:
       - igor_net
@@ -76,7 +85,7 @@ services:
       proxy:
         condition: service_healthy
       inetsim:
-        condition: service_started
+        condition: service_healthy
     volumes:
       - ${IGOR_REPO_PATH}:/repo:ro
       - ${IGOR_SCRATCH_PATH}:/scratch
@@ -88,8 +97,12 @@ services:
       # output to stdout so it ends up in trace.log.
       - ./agent-entrypoint.sh:/entrypoint.sh:ro
     environment:
-      - HTTP_PROXY=http://proxy:8080
-      - HTTPS_PROXY=http://proxy:8080
+      # Proxy by pinned IP, not by the service name: the agent's only DNS
+      # resolver is INetSim, which answers EVERY name (including "proxy")
+      # with its own IP, where nothing listens on 8080.
+      - HTTP_PROXY=http://${IGOR_PROXY_ADDR:-proxy:8080}
+      - HTTPS_PROXY=http://${IGOR_PROXY_ADDR:-proxy:8080}
+      - no_proxy=
       - NO_PROXY=
       # Point every common CA-bundle variable at the mitmproxy cert so that
       # Python requests, urllib, boto3, Node.js, curl, etc. all trust it.

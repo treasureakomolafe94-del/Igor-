@@ -9,6 +9,11 @@ from abc import ABC, abstractmethod
 class BaseAdapter(ABC):
     name: str = "base"
     model: str = ""
+    # Host the sandbox proxy must allow (the adapter's real model endpoint).
+    # Empty means "use the IGOR_ALLOWED_HOST environment override, or the
+    # compose default".  An empty allowlist fails the proxy CLOSED, so
+    # adapters that talk to a model MUST declare this.
+    allowed_host: str = ""
 
     @abstractmethod
     def container_cmd(self, task: str, repo_path: str) -> list[str]:

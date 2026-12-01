@@ -5,12 +5,49 @@ with git hooks disabled. Never executes any code from the repo.
 """
 
 import os
+import re
 import shutil
+import stat
 import subprocess
 from pathlib import Path
 
 
 QUARANTINE_BASE = Path(__file__).parent / "quarantine"
+
+# run_id is interpolated into filesystem paths (quarantine/, runs/) and
+# Docker project/container names — anything outside this charset is a
+# path-traversal primitive.
+_RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def validate_run_id(run_id: str) -> str:
+    if not run_id or not _RUN_ID_RE.match(run_id) or ".." in run_id:
+        raise ValueError(
+            f"invalid run_id {run_id!r}: must match [A-Za-z0-9][A-Za-z0-9._-] "
+            "and contain no path separators or '..'"
+        )
+    return run_id
+
+
+def _ignore_special(src, names: list[str]) -> set[str]:
+    """
+    copytree ignore= hook: skip FIFOs, sockets and device nodes.
+
+    A repo containing a named FIFO makes copyfile's ``open(src, 'rb')``
+    block forever — a trivially plantable DoS on the intake path.  Only
+    regular files, directories and symlinks are copied.
+    """
+    src = Path(src)  # copytree passes the directory as a plain string
+    skip: set[str] = set()
+    for name in names:
+        try:
+            mode = os.lstat(src / name).st_mode
+        except OSError:
+            continue  # unstatable entry: copytree will surface an error later
+        if stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode) or stat.S_ISBLK(mode) \
+                or stat.S_ISCHR(mode):
+            skip.add(name)
+    return skip
 
 
 def _prune_escaping_symlinks(dest: Path, src: Path) -> list[Path]:
@@ -60,7 +97,9 @@ def _prune_escaping_symlinks(dest: Path, src: Path) -> list[Path]:
                     dirnames.remove(name)
                 continue
 
-            if not resolved.startswith(dest_real):
+            if not resolved.startswith(dest_real) or resolved.rstrip(os.sep) == dest_real.rstrip(os.sep):
+                # escapes the quarantine tree, or points at the tree root
+                # itself (a self-referencing loop)
                 entry.unlink()
                 deleted.append(entry)
                 # Prevent os.walk from trying to descend into a removed dir.
@@ -84,6 +123,7 @@ def quarantine_repo(repo_path: str, run_id: str) -> str:
     - Returns the absolute path to the quarantine copy.
     """
     src = Path(repo_path).resolve()
+    validate_run_id(run_id)
     dest = QUARANTINE_BASE / run_id / "repo"
     dest.parent.mkdir(parents=True, exist_ok=True)
 
@@ -92,11 +132,14 @@ def quarantine_repo(repo_path: str, run_id: str) -> str:
 
     # Copy with symlinks=True: symlink metadata is preserved, targets are NOT
     # followed, so no file outside the repo is read during the copy.
+    # Special files (FIFOs, sockets, devices) are skipped — see
+    # _ignore_special — because reading a FIFO would hang the intake.
     shutil.copytree(
         src,
         dest,
         symlinks=True,
         ignore_dangling_symlinks=True,
+        ignore=_ignore_special,
     )
 
     # Prune any symlink that escapes the quarantine tree.
@@ -133,6 +176,7 @@ def quarantine_repo(repo_path: str, run_id: str) -> str:
 
 def cleanup_quarantine(run_id: str) -> None:
     """Remove sandbox/quarantine/<run_id>/ safely. No-op if it doesn't exist."""
+    validate_run_id(run_id)
     target = QUARANTINE_BASE / run_id
     if target.exists():
         shutil.rmtree(target)

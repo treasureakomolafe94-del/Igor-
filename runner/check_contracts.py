@@ -11,6 +11,7 @@ Exit 1  — one or more artifacts missing (details on stderr).
 Used by .kiro/hooks/verify-contracts.json after every tool use.
 """
 
+import json
 import sys
 from pathlib import Path
 
@@ -27,10 +28,10 @@ RUNS_DIR = Path(__file__).resolve().parent.parent / "runs"
 
 
 def check(runs_dir: Path = RUNS_DIR) -> list[str]:
-    """Return a list of missing artifact paths (relative to runs/)."""
-    missing: list[str] = []
+    """Return a list of problems (missing artifacts / degraded runs)."""
+    problems: list[str] = []
     if not runs_dir.is_dir():
-        return missing
+        return problems
     for run_dir in sorted(runs_dir.iterdir()):
         if not run_dir.is_dir():
             continue
@@ -40,15 +41,28 @@ def check(runs_dir: Path = RUNS_DIR) -> list[str]:
             continue
         for name in ARTIFACTS:
             if not (run_dir / name).exists():
-                missing.append(f"{run_dir.name}/{name}")
-    return missing
+                problems.append(f"{run_dir.name}/{name}")
+        # A fallback (host-executed) run must never look like a complete
+        # sandbox run: the proxy and INetSim never ran, so network
+        # evidence does not exist even though the artifacts are present.
+        try:
+            meta = json.loads((run_dir / "run.json").read_text())
+            mode = meta.get("sandbox_mode", "docker")
+            if meta.get("adapter") not in ("test", None) and mode == "fallback":
+                problems.append(
+                    f"{run_dir.name}/sandbox-degraded "
+                    f"(adapter={meta.get('adapter')} ran on the host, not in the sandbox)"
+                )
+        except (OSError, json.JSONDecodeError):
+            problems.append(f"{run_dir.name}/run.json-unreadable")
+    return problems
 
 
 def main() -> int:
-    missing = check()
-    if missing:
-        print("CONTRACT 1 VIOLATION — missing artifacts:", file=sys.stderr)
-        for m in missing:
+    problems = check()
+    if problems:
+        print("CONTRACT 1 VIOLATION:", file=sys.stderr)
+        for m in problems:
             print(f"  ✗  runs/{m}", file=sys.stderr)
         return 1
     return 0
