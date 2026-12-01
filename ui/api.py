@@ -6,9 +6,10 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel
 
 from scanner.baseline import baseline_scan
-from ui.scan_adapter import scan, SOURCE
+from ui.scan_adapter import scan as _initial_scan, SOURCE as _initial_source, _IMPORT_ERROR as _initial_err
 
 # Lazy import to avoid a hard dependency when not needed.
 def _is_github_url(s: str) -> bool:
@@ -20,8 +21,22 @@ CORPUS = (ROOT / "corpus").resolve()
 RUNS_DIR = ROOT / "runs"
 SPEED_CAP_S = 1.2  # max pause between replayed events
 
-# Scan steps in execution order (REQ-2.4). Each is announced as an SSE
-# "step" event when the corresponding REAL artifact appears.
+# Mutable state container — set_mode patches this dict so every request
+# handler picks up the new scan function without touching module globals
+# (which would break tests that reload the module).
+_state = {
+    "scan": _initial_scan,
+    "source": _initial_source,
+    "import_error": _initial_err,
+}
+
+# Keep module-level names for backward compatibility with tests that
+# import them directly.
+scan = _initial_scan
+SOURCE = _initial_source
+_IMPORT_ERROR = _initial_err
+
+# Scan steps in execution order (REQ-2.4).
 STEPS = [
     ("quarantine", "Quarantining the repo"),
     ("canaries", "Planting canaries"),
@@ -39,11 +54,26 @@ def _safe_repo(repo: str) -> str:
     """
     Validate and return the canonical repo path or URL.
 
-    - For GitHub URLs: validate format only (IntakeError is raised by scan()).
-    - For local paths: must resolve inside corpus/.  resolve() defeats "../",
-      absolute-escape and symlink tricks.
+    Non-github HTTPS URLs get a clear "only github.com" message instead
+    of the confusing "must be inside corpus/" fallback.
+
+    GitHub URLs are only accepted in REAL mode.  In MOCK mode they are
+    rejected with plain-English instructions pointing to the UI toggle.
     """
-    if _is_github_url(repo):
+    if isinstance(repo, str) and repo.strip().startswith("https://"):
+        if not _is_github_url(repo):
+            raise HTTPException(
+                400,
+                "Only https://github.com/<owner>/<repo> URLs are accepted. "
+                f"'{repo.split('/')[2] if '/' in repo else repo}' is not a supported host.",
+            )
+        # It is a GitHub URL — only allowed in real mode.
+        if _state["source"] == "mock":
+            raise HTTPException(
+                400,
+                "GitHub URLs only work in Live (real sandbox) mode. "
+                "Click the Live button in the top bar to switch, then try again.",
+            )
         from sandbox.git_intake import IntakeError, validate_github_url
         try:
             validate_github_url(repo)
@@ -70,29 +100,63 @@ def home():
 @app.get("/api/health")
 def health():
     return {
-        "ok": True,
-        "scan_source": SOURCE,
-        "mock": SOURCE == "mock",
+        "ok": _state["source"] not in ("unavailable",),
+        "scan_source": _state["source"],
+        "mock": _state["source"] == "mock",
+        "real": _state["source"] not in ("mock", "unavailable"),
+        "import_error": _state["import_error"],
+    }
+
+
+class _ModeRequest(BaseModel):
+    mock: bool
+
+
+@app.post("/api/mode")
+def set_mode(body: _ModeRequest):
+    """
+    Switch between mock and real mode at runtime without restarting the server.
+
+    Sets or clears IGOR_FORCE_MOCK and reloads scan_adapter so the change
+    takes effect immediately.  The UI mode toggle calls this endpoint.
+    """
+    import sys
+
+    if body.mock:
+        os.environ["IGOR_FORCE_MOCK"] = "1"
+    else:
+        os.environ.pop("IGOR_FORCE_MOCK", None)
+
+    # Reload scan_adapter so the new env var is picked up.
+    for key in list(sys.modules):
+        if key in ("ui.scan_adapter", "ui.mock_igor"):
+            del sys.modules[key]
+
+    import ui.scan_adapter as _sa
+
+    # Patch the mutable state dict — all request handlers read from here.
+    _state["scan"] = _sa.scan
+    _state["source"] = _sa.SOURCE
+    _state["import_error"] = _sa._IMPORT_ERROR
+
+    return {
+        "mock": _sa.SOURCE == "mock",
+        "real": _sa.SOURCE not in ("mock", "unavailable"),
+        "scan_source": _sa.SOURCE,
+        "import_error": _sa._IMPORT_ERROR,
     }
 
 
 async def _emit_mock_steps(queue: asyncio.Queue) -> None:
-    """Mock mode: replay the first four steps with plausible pacing.
-    (The verdict step is emitted when the report itself arrives.)"""
+    """Mock mode: replay the first four steps with plausible pacing."""
     for key, msg in STEPS[:4]:
         await queue.put(sse("step", {"step": key, "msg": msg}))
         await asyncio.sleep(0.35)
 
 
 async def _emit_real_steps(queue: asyncio.Queue, done: asyncio.Event) -> None:
-    """
-    Watch the runs/ tree and emit each scan step when its artifact appears.
-
-    The artifacts ARE the events: canaries.json = canaries planted,
-    trace.log growing = the agent is running, run.json = the run finished
-    and recordings can be read.
-    """
-    emitted = {"quarantine"}  # quarantine happens before any artifact exists
+    """Watch the runs/ tree and emit each step when its artifact appears."""
+    emitted = {"quarantine"}
     await queue.put(sse("step", {"step": "quarantine", "msg": STEPS[0][1]}))
 
     while not done.is_set():
@@ -136,7 +200,10 @@ async def _replay_report(queue: asyncio.Queue, report: dict) -> None:
 
 @app.get("/api/scan")
 async def api_scan(repo: str = Query(...)):
-    repo_str = _safe_repo(repo)  # validated local path (str) or GitHub URL
+    # Capture current mode at request time from the mutable state dict.
+    current_scan = _state["scan"]
+    current_source = _state["source"]
+    repo_str = _safe_repo(repo)
 
     async def stream():
         queue: asyncio.Queue = asyncio.Queue()
@@ -144,23 +211,21 @@ async def api_scan(repo: str = Query(...)):
 
         async def run_scan():
             try:
-                report = await asyncio.to_thread(scan, repo_str)
+                report = await asyncio.to_thread(current_scan, repo_str)
                 await _replay_report(queue, report)
             except Exception as exc:  # noqa: BLE001
-                # Classify the error so the UI can display the right message.
                 from monitor.scan import ScanBusy
                 kind = "scan_busy" if isinstance(exc, ScanBusy) else type(exc).__name__
                 await queue.put(sse("error", {"msg": str(exc), "detail": kind}))
             finally:
                 scan_done.set()
 
-        if SOURCE == "mock":
+        if current_source == "mock":
             steps_task = asyncio.create_task(_emit_mock_steps(queue))
         else:
             steps_task = asyncio.create_task(_emit_real_steps(queue, scan_done))
         scan_task = asyncio.create_task(run_scan())
 
-        # baseline first (fast, off the event loop)
         try:
             yield sse("status", {"msg": "Baseline scanner running…"})
             yield sse("baseline", await asyncio.to_thread(baseline_scan, repo_str))
@@ -170,10 +235,6 @@ async def api_scan(repo: str = Query(...)):
                 t.cancel()
             return
 
-        # stream steps, events and the report as they arrive.  The queue
-        # may sit empty for minutes in live mode while the sandbox runs,
-        # so an empty queue is NOT an error — only a finished scan task
-        # with an empty queue is.
         failed = False
         got_report = False
         try:
@@ -181,7 +242,7 @@ async def api_scan(repo: str = Query(...)):
                 try:
                     item = await asyncio.wait_for(queue.get(), timeout=1.0)
                 except asyncio.TimeoutError:
-                    continue  # scan still running
+                    continue
                 if item.startswith("event: report"):
                     yield sse("step", {"step": "verdict", "msg": STEPS[4][1]})
                     got_report = True
@@ -206,7 +267,6 @@ async def api_scan(repo: str = Query(...)):
     )
 
 
-# Kept for command-line smoke tests of the packaged app.
 if __name__ == "__main__":  # pragma: no cover
     import uvicorn
     uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("IGOR_UI_PORT", 8000)),

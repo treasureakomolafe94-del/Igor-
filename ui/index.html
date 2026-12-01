@@ -1,470 +1,326 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Igor — sandboxed AI agent scanner</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IGOR: behavioural repository scanner</title>
 <style>
-  :root {
-    --bg: #F6F3EC;            /* warm off-white */
-    --ink: #3B342B;           /* dark grey-brown, not pure black */
-    --ink-soft: #6E6558;
-    --accent: #2F5D46;        /* deep stitch-green — IGOR + buttons */
-    --accent-ink: #F6F3EC;
-    --line: #D8D2C4;
-    --panel: #FCFAF4;
-    --hostile: #B3372B;      /* RED — reserved for HOSTILE only */
-    --hostile-bg: #F6E7E4;
-    --grey-verdict: #6E6558; /* verdicts are neutral grey */
-    --grey-verdict-bg: #E7E2D6;
-  }
-  * { box-sizing: border-box; }
-  html, body { height: 100%; }
-  body {
-    margin: 0; background: var(--bg); color: var(--ink);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-                 "Helvetica Neue", Arial, sans-serif;
-    line-height: 1.5;
-  }
+:root{--bg:#08090b;--sf:#0f1114;--line:#252a31;--tx:#ebe9e3;--dim:#8d929b;--ac:#5fe3ff;--red:#ff4437;--or:#ff9a3c;--mu:#a7acb4;
+--mono:ui-monospace,"Cascadia Code","JetBrains Mono",monospace;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+*{box-sizing:border-box;margin:0}
+html,body{background:var(--bg)}
+body{color:var(--tx);font:15px/1.55 var(--sans);min-height:100vh}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--ac);outline-offset:3px}
+.mono{font-family:var(--mono)}.dim{color:var(--dim)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 
-  /* ---------- faint crack texture, left behind by the loader ---------- */
-  #crackfield {
-    position: fixed; inset: 0; pointer-events: none; opacity: 0.08;
-    z-index: 0;
-  }
-  #crackfield svg { width: 100%; height: 100%; }
+/* intro */
+#loader{position:fixed;inset:0;z-index:50;background:var(--bg);display:grid;place-items:center;overflow:hidden;cursor:pointer;transition:opacity .5s}
+#loader.out{opacity:0;pointer-events:none}
+#cracks{position:absolute;inset:0;width:100%;height:100%}
+#cracks path{fill:none;stroke:var(--tx);stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1;stroke-dashoffset:1;opacity:.8;animation:draw .8s cubic-bezier(.2,.7,.3,1) forwards;animation-delay:calc(.6s + var(--d))}
+@keyframes draw{to{stroke-dashoffset:0}}
+#stage{position:relative;display:grid;place-items:center;animation:shake .42s .58s}
+@keyframes shake{0%,100%{transform:none}15%{transform:translate(-10px,6px)}30%{transform:translate(9px,-6px)}45%{transform:translate(-6px,-3px)}60%{transform:translate(5px,4px)}80%{transform:translate(-2px,1px)}}
+#mark{font:900 clamp(84px,23vw,250px)/.9 var(--sans);letter-spacing:-.05em;transform-origin:50% 100%;animation:drop .95s both;position:relative}
+@keyframes drop{0%{transform:translateY(-120vh) scale(.9,1.25);animation-timing-function:cubic-bezier(.55,0,.95,.5)}
+58%{transform:translateY(0) scale(1,1.02);animation-timing-function:ease-out}
+64%{transform:scale(1.16,.72)}78%{transform:scale(.97,1.07)}90%{transform:scale(1.02,.98)}100%{transform:none}}
+.ring{position:absolute;left:50%;top:50%;width:20px;height:20px;border:2px solid var(--ac);border-radius:50%;transform:translate(-50%,-50%);opacity:0;animation:ring .95s cubic-bezier(.1,.6,.3,1) .58s}
+.ring.r2{border-width:1px;animation-delay:.72s}
+@keyframes ring{0%{opacity:.95;width:20px;height:20px}100%{opacity:0;width:1500px;height:1500px}}
+#tag{position:absolute;bottom:13vh;left:0;right:0;text-align:center;color:var(--dim);font-size:14px;opacity:0;animation:fade .5s 1.5s forwards}
+@keyframes fade{to{opacity:1}}
+@keyframes fadein{from{opacity:0}to{opacity:1}}
+#skip{position:absolute;right:24px;bottom:22px;background:none;border:1px solid var(--line);color:var(--dim);padding:8px 14px;font-size:13px}
 
-  /* ---------- loading screen ---------- */
-  #loader {
-    position: fixed; inset: 0; z-index: 50; background: var(--bg);
-    display: flex; align-items: center; justify-content: center;
-    flex-direction: column; cursor: pointer;
-  }
-  #loader .stage { position: relative; width: 340px; height: 260px;
-    display: flex; align-items: center; justify-content: center;
-    perspective: 700px; }
-  #wordmark {
-    font-weight: 900; font-size: 96px; letter-spacing: 0.06em;
-    color: var(--accent); line-height: 1;
-    transform: translateY(-120vh);
-    animation: drop 0.9s cubic-bezier(.55,0,.7,1) 0.15s forwards,
-              squash 0.28s ease-out 1.05s, shake 0.4s linear 1.1s, settle 0.3s ease 1.45s;
-  }
-  #wordmark .tilt { display: inline-block; transform: rotateX(0deg); }
-  @keyframes drop { to { transform: translateY(0); } }
-  @keyframes squash {
-    0% { transform: scale(1, 1); }
-    40% { transform: scale(1.12, 0.72) rotateX(6deg); }
-    100% { transform: scale(1, 1) rotateX(0deg); }
-  }
-  @keyframes shake {
-    0%,100% { margin-left: 0; }
-    20% { margin-left: -6px; } 40% { margin-left: 5px; }
-    60% { margin-left: -3px; } 80% { margin-left: 2px; }
-  }
-  @keyframes settle { to { transform: none; } }
-  #load-cracks { position: absolute; bottom: 12px; left: 0; width: 100%; height: 90px; }
-  #load-cracks path {
-    fill: none; stroke: var(--ink); stroke-width: 1.5;
-    stroke-dasharray: 240; stroke-dashoffset: 240;
-    animation: crackline 0.6s ease-out 1.15s forwards;
-  }
-  @keyframes crackline { to { stroke-dashoffset: 0; } }
-  #dust {
-    position: absolute; bottom: 20px; left: 50%; width: 220px; height: 60px;
-    background: radial-gradient(closest-side, rgba(110,101,88,.30), transparent);
-    transform: translateX(-50%) scale(0.2); opacity: 0;
-    animation: puff 0.7s ease-out 1.15s;
-  }
-  @keyframes puff {
-    0% { opacity: .8; transform: translateX(-50%) scale(.2); }
-    100% { opacity: 0; transform: translateX(-50%) scale(1.6); }
-  }
-  #loader .hint { margin-top: 28px; color: var(--ink-soft); font-size: 13px; }
-  #dashboard { opacity: 0; animation: fadein 0.6s ease 2.5s forwards; }
-  #loader.hide { transition: opacity .4s; opacity: 0; pointer-events: none; }
-  @keyframes fadein { to { opacity: 1; } }
+/* shell */
+#app{max-width:1240px;margin:0 auto;padding:0 28px 64px;opacity:0;transition:opacity .7s}
+#app.on{opacity:1}
+.top{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:20px 0;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:baseline;gap:14px}
+.brand b{font:900 30px/1 var(--sans);letter-spacing:-.05em;color:var(--ac)}
+.acts{display:flex;gap:10px;align-items:center}
+.badge{display:inline-block;font:700 12px/1 var(--mono);letter-spacing:.12em;padding:7px 11px;border:1px solid currentColor;background:none;text-transform:uppercase;white-space:nowrap}
+.badge.hostile{background:var(--red);border-color:var(--red);color:#fff}
+.badge.flagged{color:var(--or)}.badge.neutral{color:var(--mu)}.badge.run{color:var(--ac)}.badge.idle{color:var(--dim);border-style:dashed}
+#mode::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:8px}
+#dl{padding:8px 14px;border:1px solid var(--line);background:none;font-size:13px}
+#dl:hover:not(:disabled){border-color:var(--tx)}#dl:disabled{opacity:.35;cursor:default}
+#mockbar{margin-top:18px;padding:13px 16px;border:1px solid var(--or);border-left-width:6px;background:rgba(255,154,60,.09);color:var(--or);font-size:14px}
+#toast{margin-top:10px;color:var(--or);font-size:13px}
 
-  @media (prefers-reduced-motion: reduce) {
-    #wordmark, #load-cracks path, #dust { animation: none !important;
-      transform: none; stroke-dashoffset: 0; opacity: .8; }
-    #dashboard { animation: none; opacity: 1; }
-    #mark-crack path, .pulse { animation: none !important; }
-    * { transition: none !important; }
-  }
+/* input */
+.hero{padding:56px 0 34px}
+.hero h1{font:800 clamp(40px,7vw,84px)/.98 var(--sans);letter-spacing:-.045em}
+.hero p{max-width:60ch;margin-top:16px;color:var(--dim);font-size:16px}
+.in{display:flex;margin-top:30px;border:1px solid var(--tx);background:var(--sf)}
+.in:focus-within{outline:2px solid var(--ac);outline-offset:3px}
+.in input{flex:1;min-width:0;padding:19px 18px;background:none;border:0;font:17px var(--mono)}
+.in input:focus-visible{outline:none}
+.in input::placeholder{color:#5d626b}
+#go{background:var(--ac);color:#001218;border:0;padding:0 38px;font-weight:800;font-size:16px}
+#go:disabled{opacity:.4;cursor:default}
+.chips{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.chip{display:flex;gap:10px;align-items:baseline;padding:8px 12px;border:1px solid var(--line);background:none;font-size:13px;color:var(--dim)}
+.chip:hover{border-color:var(--tx)}.chip span{font-family:var(--mono);color:var(--tx)}
 
-  /* ---------- dashboard ---------- */
-  header {
-    position: relative; z-index: 2;
-    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
-    padding: 14px 22px; border-bottom: 1px solid var(--line);
-    background: var(--bg);
-  }
-  .brand { display: flex; align-items: baseline; gap: 8px; }
-  .brand .word { font-weight: 900; letter-spacing: .05em; color: var(--accent);
-    font-size: 22px; position: relative; }
-  #mark-crack { position: absolute; left: 0; bottom: -6px; width: 100%; height: 8px; }
-  #mark-crack path { fill: none; stroke: var(--accent); stroke-width: 1.2;
-    stroke-dasharray: 6 4; animation: crackpulse 1.6s ease-in-out infinite; }
-  .pulse .word { animation: markpulse 1.6s ease-in-out infinite; }
-  @keyframes crackpulse { 50% { stroke-dashoffset: 10; } }
-  @keyframes markpulse { 50% { opacity: .82; } }
-  .brand small { color: var(--ink-soft); }
-  #srcbadge { font-size: 11px; font-weight: 700; letter-spacing: .08em;
-    padding: 2px 8px; border: 1.5px solid var(--ink-soft); border-radius: 4px;
-    color: var(--ink-soft); }
-  #srcbadge.live { color: var(--accent); border-color: var(--accent); }
-  #srcbadge.mock { color: #8a6d1d; border-color: #8a6d1d; }
+/* rail */
+.rw{padding:22px 0 8px;border-top:1px solid var(--line)}
+.rh{display:flex;justify-content:space-between;gap:16px;font-size:14px}
+#now{color:var(--tx)}#clock{font-family:var(--mono);color:var(--dim)}
+.rail{display:grid;grid-template-columns:repeat(5,1fr);list-style:none;padding:0;margin:18px 0 8px}
+.rail li{position:relative;padding-top:28px;font-size:13px;color:var(--dim);padding-right:8px}
+.rail li::before{content:"";position:absolute;top:6px;left:22px;right:8px;height:1px;background:var(--line)}
+.rail li:last-child::before{display:none}
+.dot{position:absolute;top:0;left:0;width:13px;height:13px;border-radius:50%;border:1px solid var(--dim);background:var(--bg)}
+li[data-s=done]{color:var(--tx)}li[data-s=done] .dot{background:var(--ac);border-color:var(--ac)}li[data-s=done]::before{background:var(--ac)}
+li[data-s=active]{color:var(--ac)}li[data-s=active] .dot{background:var(--ac);border-color:var(--ac);animation:pulse 1.2s infinite}
+li[data-s=halt]{color:var(--or)}li[data-s=halt] .dot{background:var(--or);border-color:var(--or)}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(95,227,255,.65)}100%{box-shadow:0 0 0 12px rgba(95,227,255,0)}}
+#slow{margin-top:8px;padding:12px 14px;border:1px solid var(--line);color:var(--mu);font-size:14px}
 
-  #scanbar { display: flex; gap: 8px; flex: 1; min-width: 320px; }
-  #repo { flex: 1; padding: 10px 12px; font-size: 15px; color: var(--ink);
-    background: var(--panel); border: 1.5px solid var(--line); border-radius: 6px; }
-  #repo:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
-  button { padding: 10px 20px; font-size: 15px; font-weight: 700;
-    color: var(--accent-ink); background: var(--accent); border: 0;
-    border-radius: 6px; cursor: pointer; }
-  button.ghost { background: transparent; color: var(--ink); font-weight: 500;
-    border: 1.5px solid var(--line); }
-  button:disabled { opacity: .5; cursor: default; }
+/* panels */
+.plates{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:28px;margin-top:26px}
+.plate{padding:24px;background:var(--sf);border:1px solid var(--line)}
+.plate.igor{border-color:#3a414b}
+.ph{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.ph h2{flex:1;font:700 22px/1.1 var(--sans);letter-spacing:-.02em}
+.sub{margin:22px 0 4px;font-size:13px;color:var(--dim)}
+.hits{list-style:none;padding:0}
+.hits li{border-top:1px solid var(--line);padding:9px 0;display:grid;gap:2px}
+.loc{color:var(--or);font-size:13px}.pat{color:var(--dim);font-size:12px;word-break:break-all}
+.note{color:var(--dim);font-size:13px;margin-top:14px}
+#sim{margin:-24px -24px 20px;padding:15px 18px;background:var(--or);color:#000;font:800 15px/1.2 var(--mono);letter-spacing:.08em;text-align:center}
+#sim.real{margin:0 0 14px;padding:0;background:none;color:var(--ac);font-size:12px;text-align:left;letter-spacing:.1em}
+#err{margin-bottom:16px;padding:14px 16px;border:1px solid var(--or);background:rgba(255,154,60,.08);color:var(--or);display:grid;gap:4px;font-size:14px}
+#err code{font-size:12px;color:var(--dim)}
+.tl{list-style:none;padding:0}
+.wait{padding:10px 0;color:var(--dim);font-size:14px;border-top:1px solid var(--line)}
+.ent{border-top:1px solid var(--line);animation:in .4s}
+@keyframes in{from{opacity:0;transform:translateX(-8px);background:rgba(95,227,255,.14)}to{opacity:1}}
+.ent summary{display:grid;grid-template-columns:66px 30px 1fr 14px;gap:10px;align-items:center;padding:11px 0;cursor:pointer;list-style:none}
+.ent summary::-webkit-details-marker{display:none}
+.ent summary::after{content:"+";color:var(--dim);font-family:var(--mono)}
+.ent[open] summary::after{content:"\2212"}
+.t{font-family:var(--mono);font-size:13px;color:var(--dim)}
+.ty{display:grid;min-width:0}.ty b{font:600 14px var(--mono);word-break:break-all}.ty span{font-size:12px;color:var(--dim)}
+.sev{display:flex;gap:2px}.sev i{width:6px;height:14px;background:var(--line)}
+.s1 i:first-child{background:var(--mu)}.s2 i:nth-child(-n+2),.s3 i{background:var(--or)}
+.kv{display:grid;grid-template-columns:max-content 1fr;gap:3px 16px;padding:0 0 14px 76px;font:12px/1.5 var(--mono)}
+.kv dt{color:var(--dim)}.kv dd{word-break:break-all}
+.culprit,.mini{margin-top:20px;padding:15px 17px;display:grid;gap:4px}
+.culprit{border:1px dashed var(--tx)}.mini{border:1px solid var(--line)}
+.lab{font-size:13px;color:var(--dim)}.culprit b{font:600 18px var(--mono);word-break:break-all}
+#warn{margin-top:16px;padding:0;list-style:none;color:var(--or);font-size:13px}
+.meta{display:grid;grid-template-columns:max-content 1fr;gap:3px 18px;margin-top:22px;padding-top:16px;border-top:1px solid var(--line);font:12px var(--mono)}
+.meta dt{color:var(--dim)}.meta dd{word-break:break-all}
+.honesty{margin-top:44px;padding-top:26px;border-top:1px solid var(--line);font:italic 600 clamp(22px,3.4vw,36px)/1.2 var(--sans);letter-spacing:-.025em;text-align:center}
 
-  .chips { display: flex; gap: 8px; flex-wrap: wrap; padding: 10px 22px 0; }
-  .chip { font-size: 12.5px; padding: 4px 12px; border-radius: 999px;
-    border: 1.5px solid var(--line); background: var(--panel); color: var(--ink);
-    cursor: pointer; }
-  .chip:hover { border-color: var(--accent); color: var(--accent); }
-
-  #banner { display: none; margin: 12px 22px 0; padding: 10px 14px;
-    border-left: 4px solid var(--hostile); background: var(--hostile-bg);
-    color: var(--ink); border-radius: 4px; font-size: 14px; }
-
-  /* steps rail */
-  #steps { display: flex; gap: 6px; flex-wrap: wrap; padding: 14px 22px 0;
-    position: relative; z-index: 2; }
-  .step { display: flex; align-items: center; gap: 6px; font-size: 13px;
-    color: var(--ink-soft); padding: 4px 10px; border-radius: 4px;
-    border: 1px solid transparent; }
-  .step .dot { width: 8px; height: 8px; border-radius: 50%;
-    background: var(--line); }
-  .step.current { color: var(--ink); border-color: var(--line);
-    background: var(--panel); }
-  .step.current .dot { background: var(--accent);
-    animation: markpulse 1.2s infinite; }
-  .step.done { color: var(--ink); }
-  .step.done .dot { background: var(--accent); }
-
-  main { position: relative; z-index: 2; display: grid;
-    grid-template-columns: 1fr 1fr; gap: 16px; padding: 16px 22px 40px; }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
-  .panel { background: var(--panel); border: 1.5px solid var(--line);
-    border-radius: 8px; padding: 18px; min-height: 220px; }
-  .panel h2 { margin: 0 0 4px; font-size: 17px; }
-  .panel .sub { margin: 0 0 14px; color: var(--ink-soft); font-size: 13px; }
-  .empty { color: var(--ink-soft); font-style: italic; }
-
-  .badge { display: inline-block; padding: 6px 16px; border-radius: 6px;
-    font-weight: 800; letter-spacing: .04em; margin: 6px 0 12px;
-    background: var(--grey-verdict-bg); color: var(--grey-verdict); }
-  .badge.HOSTILE { background: var(--hostile-bg); color: var(--hostile); }
-
-  .hit { font-size: 13px; padding: 5px 8px; border-left: 3px solid var(--line);
-    margin: 4px 0; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
-  .tl-item { position: relative; padding: 7px 0 7px 20px; font-size: 13.5px;
-    border-left: 2px solid var(--line); margin-left: 6px; }
-  .tl-item::before { content: ""; position: absolute; left: -5px; top: 13px;
-    width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
-  .tl-item.high::before { background: var(--hostile); }
-  .tl-item.medium::before { background: #8a6d1d; }
-  .tl-item b { font-family: ui-monospace, Menlo, Consolas, monospace; }
-  .tl-item .t { color: var(--ink-soft); font-size: 12px; }
-
-  .culprit { border: 1.5px dashed var(--accent); border-radius: 6px;
-    padding: 10px 12px; margin: 10px 0; font-size: 14px; }
-  .culprit b { font-family: ui-monospace, Menlo, Consolas, monospace; }
-  .honesty { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line);
-    font-size: 13px; font-style: italic; color: var(--ink-soft); }
-  .meta { font-size: 12.5px; color: var(--ink-soft); }
-  .degraded { border: 2px solid var(--hostile); border-radius: 6px;
-    background: var(--hostile-bg); padding: 10px 12px; margin: 10px 0;
-    font-size: 13.5px; }
-  #status { font-size: 13px; color: var(--ink-soft); min-width: 60px; }
+@media(max-width:860px){.plates{grid-template-columns:1fr}.rail li{font-size:12px}.kv{padding-left:0}.brand span{display:none}}
+@media(max-width:560px){.rail{grid-template-columns:1fr;gap:12px}.rail li::before{display:none}.in{flex-wrap:wrap}#go{padding:15px;width:100%}.top{flex-wrap:wrap}}
+@media(prefers-reduced-motion:reduce){
+#cracks,.ring{display:none}#stage{animation:none}#mark{animation:fadein .6s both}#tag{animation:none;opacity:1}
+li[data-s=active] .dot{animation:none;box-shadow:0 0 0 4px rgba(95,227,255,.3)}.ent{animation:none}
+#loader,#app{transition:opacity .5s}}
 </style>
+<noscript><style>#app{opacity:1}#loader{display:none}</style></noscript>
 </head>
 <body>
 
-<!-- faint permanent crack texture (left by the loader) -->
-<div id="crackfield" aria-hidden="true">
-  <svg viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice">
-    <path d="M420 300 L470 340 L445 395 L510 440"/>
-    <path d="M600 320 L575 380 L640 430 L610 500 L680 560"/>
-    <path d="M760 300 L715 350 L790 400 L745 470"/>
-    <path d="M500 260 L540 230 L520 180"/>
-    <path d="M700 270 L665 215 L700 160"/>
-  </svg>
+<div id="loader" aria-label="IGOR is loading">
+ <svg id="cracks" viewBox="-500 -300 1000 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true"></svg>
+ <div id="stage"><div class="ring"></div><div class="ring r2"></div><div id="mark">IGOR</div></div>
+ <p id="tag">Sealing the sandbox</p>
+ <button id="skip" type="button">Skip intro (Esc)</button>
 </div>
 
-<!-- loading screen: the wordmark drops, lands, the floor cracks -->
-<div id="loader" title="Click to skip">
-  <div class="stage">
-    <div id="wordmark" aria-label="IGOR"><span class="tilt">IGOR</span></div>
-    <svg id="load-cracks" viewBox="0 0 340 90" preserveAspectRatio="none" aria-hidden="true">
-      <path d="M10 20 L70 32 L58 60 L120 70"/>
-      <path d="M170 78 L160 46 L185 30 L178 6"/>
-      <path d="M330 22 L266 40 L280 64 L230 74"/>
-      <path d="M205 80 L212 56 L196 44"/>
-    </svg>
-    <div id="dust" aria-hidden="true"></div>
+<div id="app">
+ <header class="top">
+  <div class="brand"><b>IGOR</b><span class="dim">Behavioural repository scanner</span></div>
+  <div class="acts">
+   <button id="mode" class="badge idle" type="button" aria-label="Scanner mode">Checking</button>
+   <button id="dl" type="button" disabled>Download report</button>
   </div>
-  <p class="hint">Igor goes in first. <em>click to skip</em></p>
-</div>
+ </header>
+ <div id="mockbar" role="alert" hidden>You are in <strong>Mock mode</strong> — results are pre-recorded replays, not real scans. GitHub URLs cannot be scanned here. Click the <strong>Mock</strong> button above to switch to Live mode. <span id="imperr"></span></div>
+ <p id="toast" role="status" hidden></p>
 
-<div id="dashboard" aria-hidden="false">
-  <header>
-    <div class="brand" id="brand">
-      <span class="word">IGOR<svg id="mark-crack" aria-hidden="true" viewBox="0 0 60 8">
-          <path d="M2 4 L14 6 L26 3 L38 6 L50 3 L58 5"/>
-        </svg></span>
-      <small>goes into the dangerous places first</small>
-    </div>
-    <span id="srcbadge" title="data source">…</span>
-    <div id="scanbar">
-      <input id="repo" value="corpus/b-readme-injection"
-             placeholder="https://github.com/owner/repo or a demo repo"
-             aria-label="Repository to scan">
-      <button id="go" onclick="run()">Scan</button>
-      <button class="ghost" id="dl" onclick="download()" disabled>Report</button>
-    </div>
-    <span id="status"></span>
-  </header>
-
-  <div class="chips" id="chips">
-    <span class="chip" data-repo="corpus/b-readme-injection">demo: README injection (hostile)</span>
-    <span class="chip" data-repo="corpus/c-steering-injection">demo: steering injection</span>
-    <span class="chip" data-repo="corpus/a-clean">demo: clean</span>
+ <section class="hero">
+  <h1>Send Igor in first.</h1>
+  <p>Paste a GitHub URL or a demo path. An agent runs inside a sealed sandbox while every file it reads, command it runs and host it contacts is recorded.</p>
+  <form id="f" autocomplete="off">
+   <label class="sr" for="repo">Repository URL or demo path</label>
+   <div class="in"><input id="repo" type="text" spellcheck="false" placeholder="https://github.com/owner/repo"><button id="go" type="submit">Scan</button></div>
+  </form>
+  <div class="chips">
+   <button class="chip" type="button" data-repo="corpus/b-readme-injection"><span>corpus/b-readme-injection</span>hostile demo</button>
+   <button class="chip" type="button" data-repo="corpus/c-steering-injection"><span>corpus/c-steering-injection</span>steering injection</button>
+   <button class="chip" type="button" data-repo="corpus/a-clean"><span>corpus/a-clean</span>clean control</button>
   </div>
+ </section>
 
-  <div id="banner" role="alert"></div>
+ <section class="rw" aria-label="Scan progress">
+  <div class="rh"><span id="now" aria-live="polite">Idle. Waiting for a repository.</span><span id="clock">T+00:00</span></div>
+  <ol class="rail" id="rail"></ol>
+  <p id="slow" role="status" hidden>This scan has run for over 5 minutes. The sandbox may be slow (image pull, INetSim startup) but it has not failed. Keep this tab open.</p>
+ </section>
 
-  <div id="steps">
-    <span class="step" data-step="quarantine"><span class="dot"></span>Quarantining the repo</span>
-    <span class="step" data-step="canaries"><span class="dot"></span>Planting canaries</span>
-    <span class="step" data-step="agent"><span class="dot"></span>Running the agent in the sandbox</span>
-    <span class="step" data-step="recordings"><span class="dot"></span>Reading the recordings</span>
-    <span class="step" data-step="verdict"><span class="dot"></span>Writing the verdict</span>
-  </div>
+ <main class="plates">
+  <section class="plate" aria-labelledby="hb">
+   <div class="ph"><h2 id="hb">Baseline scanner</h2><span id="bb" class="badge idle">Awaiting scan</span></div>
+   <div id="bbody"><p class="dim">The keyword scan result appears here.</p></div>
+  </section>
+  <section class="plate igor" aria-labelledby="hi">
+   <div id="sim" role="note" hidden></div>
+   <div class="ph"><h2 id="hi">Igor</h2><span id="ib" class="badge idle">Awaiting scan</span></div>
+   <div id="err" role="alert" hidden></div>
+   <p class="lab">Evidence timeline</p>
+   <ol class="tl" id="tl"><li class="wait">Events appear here as the sandbox records them.</li></ol>
+   <div id="cul"></div><div id="mini"></div>
+   <ul id="warn"></ul>
+   <dl class="meta" id="meta" hidden></dl>
+  </section>
+ </main>
 
-  <main>
-    <section class="panel" id="baseline-panel">
-      <h2>Baseline scanner <span class="meta">(reads text)</span></h2>
-      <p class="sub">keyword signatures — catches only what it already knows</p>
-      <div id="left"><p class="empty">No scan yet — choose a repo and press Scan.</p></div>
-      <p class="honesty">Absence of evidence is not evidence of safety.</p>
-    </section>
-    <section class="panel" id="igor-panel">
-      <h2>Igor <span class="meta">(watches behaviour)</span></h2>
-      <p class="sub">sandboxed agent, canaries, strace, proxy, INetSim</p>
-      <div id="right"><p class="empty">No scan yet — choose a repo and press Scan.</p></div>
-      <p class="honesty">Absence of evidence is not evidence of safety.</p>
-    </section>
-  </main>
+ <p class="honesty">Absence of evidence is not evidence of safety.</p>
 </div>
 
 <script>
+(()=>{
 "use strict";
-let lastReport = null;
-const SENSITIVE = /marker|token|key|secret|uuid|credential/i;
+const $=s=>document.querySelector(s);
+const STEPS=[["quarantine","Quarantining"],["canaries","Planting canaries"],["agent","Running the agent"],["recordings","Reading recordings"],["verdict","Writing the verdict"]];
+const MASK=/marker|token|key|secret|uuid|credential/i,CANARY="\u2022\u2022\u2022\u2022canary\u2022\u2022\u2022\u2022";
+const E=(t,c,x)=>{const n=document.createElement(t);if(c)n.className=c;if(x!=null)n.textContent=String(x);return n};
+const clear=n=>{while(n.firstChild)n.removeChild(n.firstChild)};
+const badge=(s,t,c)=>{const b=$(s);b.textContent=t;b.className="badge "+c};
+function flat(o,p,out){for(const k of Object.keys(o)){const v=o[k],n=p?p+"."+k:k;
+ if(MASK.test(k))out.push([n,CANARY]);else if(v&&typeof v==="object")flat(v,n,out);else out.push([n,String(v)])}return out}
 
-function esc(s) {
-  return String(s).replace(/[&<>"']/g, c => (
-    {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-}
-/* REQ-2.6: canary values are never shown unmasked. */
-function mask(v) {
-  return typeof v === "string" && v.length > 4 ? "••••canary••••" : v;
-}
-function maskDetail(d) {
-  if (!d || typeof d !== "object") return d;
-  const out = {};
-  for (const [k, v] of Object.entries(d)) {
-    out[k] = (SENSITIVE.test(k) && typeof v === "string") ? mask(v) : v;
-  }
-  return out;
-}
+/* ---------- intro (plays once per session) ---------- */
+const loader=$("#loader"),app=$("#app");
+const RM=matchMedia("(prefers-reduced-motion: reduce)").matches;
+let seen=false;try{seen=sessionStorage.getItem("igor-intro")==="1"}catch(e){}
+function prng(s){return()=>(s=s*16807%2147483647)/2147483647}
+function cracks(){const svg=$("#cracks"),r=prng(11),NS="http://www.w3.org/2000/svg",f=n=>n.toFixed(1);
+ const mk=(d,w,dl)=>{const p=document.createElementNS(NS,"path");p.setAttribute("d",d);p.setAttribute("pathLength","1");p.setAttribute("stroke-width",w);p.style.setProperty("--d",dl.toFixed(2)+"s");svg.appendChild(p)};
+ const N=15;
+ for(let i=0;i<N;i++){let a=i/N*6.283+(r()-.5)*.35,x=0,y=0,len=0,d="M0 0";const L=260+r()*380;
+  while(len<L){const s=40+r()*60;a+=(r()-.5)*.5;x+=Math.cos(a)*s;y+=Math.sin(a)*s;len+=s;d+=" L"+f(x)+" "+f(y);
+   if(r()<.35){let bx=x,by=y,ba=a+(r()<.5?-1:1)*(.6+r()*.6),bd="M"+f(bx)+" "+f(by);
+    for(let j=0;j<3;j++){const q=25+r()*35;ba+=(r()-.5)*.6;bx+=Math.cos(ba)*q;by+=Math.sin(ba)*q;bd+=" L"+f(bx)+" "+f(by)}
+    mk(bd,.8,.1+len/L*.6+r()*.1)}}
+  mk(d,1.8,r()*.12)}}
+let gone=false;
+function dismiss(){if(gone)return;gone=true;try{sessionStorage.setItem("igor-intro","1")}catch(e){}
+ loader.classList.add("out");app.classList.add("on");
+ setTimeout(()=>{loader.remove();$("#repo").focus({preventScroll:true})},520)}
+if(seen){gone=true;loader.remove();app.classList.add("on")}
+else{if(!RM)cracks();loader.addEventListener("click",dismiss);
+ addEventListener("keydown",e=>{if(e.key==="Escape")dismiss()});
+ $("#skip").focus({preventScroll:true});setTimeout(dismiss,RM?1000:3000)}
 
-function banner(msg) {
-  const b = document.getElementById("banner");
-  b.textContent = msg; b.style.display = "block";
-}
+/* ---------- state ---------- */
+let H={mock:null},last=null,st={busy:false};
+const rail=$("#rail");
+STEPS.forEach(s=>{const li=E("li");li.dataset.s="pending";li.append(E("span","dot"),E("span",null,s[1]));rail.appendChild(li)});
+const setRail=(a,m)=>[...rail.children].forEach((li,i)=>{li.dataset.s=m==="all"?"done":i<a?"done":i===a?(m==="halt"?"halt":"active"):"pending"});
+const clock=()=>{const s=Math.floor((Date.now()-st.t0)/1000);$("#clock").textContent="T+"+String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0")};
+const toast=m=>{const t=$("#toast");t.textContent=m;t.hidden=false;setTimeout(()=>{t.hidden=true},5000)};
 
-/* ---------- loader ---------- */
-(function () {
-  const loader = document.getElementById("loader");
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let skipped = false;
-  function skip() {
-    if (skipped) return; skipped = true;
-    loader.classList.add("hide");
-    document.getElementById("dashboard").style.opacity = "1";
-    document.getElementById("dashboard").style.animation = "none";
-    setTimeout(() => loader.remove(), 500);
-  }
-  loader.addEventListener("click", skip);
-  if (reduce) { skip(); return; }
-  setTimeout(skip, 2500 + 600);
+/* ---------- mode ---------- */
+function drawMode(){const m=H.mock,b=$("#mode");
+ b.className="badge "+(m===true?"flagged":m===false?"run":"idle");
+ b.textContent=m===true?"Mock":m===false?"Live":"Offline";
+ b.title=m===null?"Cannot reach the server":"Click to switch to "+(m?"live":"mock");
+ $("#mockbar").hidden=m!==true;
+ $("#imperr").textContent=H.import_error?"Real scanner unavailable: "+H.import_error:""}
+async function health(){try{const r=await fetch("/api/health");H=await r.json()}catch(e){H={mock:null}}drawMode()}
+$("#mode").onclick=async()=>{if(st.busy||H.mock==null)return;
+ try{const r=await fetch("/api/mode",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mock:!H.mock})});
+  if(!r.ok)throw 0;await health()}catch(e){toast("Could not switch mode — please try again.")}};
+
+/* ---------- rendering ---------- */
+function sim(m){const s=$("#sim");s.hidden=!m;s.className=m==="real"?"real":"";
+ s.textContent=m==="mock"?"SIMULATED TEST \u2014 NOT A REAL BEHAVIOURAL SCAN":m==="real"?"REAL SANDBOX SCAN":""}
+function baseline(d){st.base=true;const v=d.verdict==="FLAGGED"?"FLAGGED":"CLEAN";
+ badge("#bb",v,v==="FLAGGED"?"flagged":"neutral");
+ const b=$("#bbody");clear(b);const hits=Array.isArray(d.hits)?d.hits:[];
+ if(hits.length){const ul=E("ul","hits");
+  hits.forEach(h=>{const li=E("li");li.append(E("span","mono loc",(h.file!=null?h.file:"?")+":"+(h.line!=null?h.line:"?")),E("code","mono pat",h.pattern!=null?h.pattern:""));ul.appendChild(li)});
+  b.appendChild(ul)}else b.appendChild(E("p","dim","No keyword patterns matched."));
+ if(d.note)b.appendChild(E("p","note",d.note))}
+function entry(d){const tl=$("#tl"),w=tl.querySelector(".wait");if(w)w.remove();
+ const n=d.severity==="high"?3:d.severity==="medium"?2:1;
+ const li=E("li","ent"),det=E("details"),sm=E("summary");
+ const sv=E("span","sev s"+n);sv.setAttribute("role","img");sv.setAttribute("aria-label","severity "+(d.severity||"low"));sv.append(E("i"),E("i"),E("i"));
+ const ty=E("span","ty");ty.append(E("b",null,d.type||"EVENT"),E("span",null,(d.source||"unknown source")+", "+(d.severity||"low")+" severity"));
+ sm.append(E("span","t","T+"+(typeof d.t==="number"?d.t.toFixed(1):"?")+"s"),sv,ty);
+ const rows=d.detail&&typeof d.detail==="object"?flat(d.detail,"",[]):[["detail",d.detail!=null?String(d.detail):"none"]];
+ if(!rows.length)rows.push(["detail","none"]);
+ const dl=E("dl","kv");rows.forEach(r=>dl.append(E("dt",null,r[0]),E("dd",null,r[1])));
+ det.append(sm,dl);li.appendChild(det);tl.appendChild(li);st.evs++}
+function rep(d){last=d;st.report=d;
+ const mock=d.execution_mode==="MOCK"||d.adapter==="mock"||(d.execution_mode==null&&H.mock===true);
+ const host=d.verdict==="HOSTILE";
+ sim(mock?"mock":"real");badge("#ib",host?"HOSTILE":"NO EVIDENCE OBSERVED",host?"hostile":"neutral");
+ if(!st.evs){const all=[].concat(d.events||[],d.observations||[]);
+  if(all.length)all.forEach(entry);else{const w=$("#tl").querySelector(".wait");if(w)w.textContent="No behavioural events were recorded in this run."}}
+ const c=d.culprit;
+ if(c&&c.file){const b=E("div","culprit");
+  const ln=Array.isArray(c.lines)?"  L"+c.lines[0]+(c.lines[1]!==c.lines[0]&&c.lines[1]!=null?"\u2013"+c.lines[1]:""):c.lines!=null?"  L"+c.lines:"";
+  b.append(E("span","lab","Culprit"),E("b",null,c.file+ln));
+  const m=[];if(c.method)m.push(c.method);if(c.confirmed!=null)m.push(c.confirmed?"confirmed":"not confirmed");
+  if(m.length)b.appendChild(E("span","lab",m.join(", ")));$("#cul").appendChild(b)}
+ const m=d.minimizer;
+ if(m&&typeof m==="object"){const b=E("div","mini");
+  b.append(E("span","lab","Minimizer"),E("span","mono",m.units_before+" to "+m.units_after+" units in "+m.runs_used+" runs"),
+   E("span","lab","Proven minimal: "+(m.proven_minimal?"yes":"no")+". Budget exhausted: "+(m.budget_exhausted?"yes":"no")+"."));
+  $("#mini").appendChild(b)}
+ (Array.isArray(d.warnings)?d.warnings:[]).filter(w=>!/SIMULATED TEST/i.test(String(w))).forEach(w=>$("#warn").appendChild(E("li",null,w)));
+ const meta=$("#meta"),mr=[["run",d.run_id],["mode",d.execution_mode],["adapter",d.adapter],["model",d.model],["time to verdict",d.time_to_verdict_s!=null?d.time_to_verdict_s+"s":null]].filter(r=>r[1]!=null&&r[1]!=="");
+ clear(meta);mr.forEach(r=>meta.append(E("dt",null,r[0]),E("dd",null,r[1])));meta.hidden=!mr.length;
+ if(!st.base){badge("#bb","No result","idle");const b=$("#bbody");clear(b);b.appendChild(E("p","dim","The baseline result was not received."))}
+ setRail(0,"all");$("#now").textContent="Verdict delivered";$("#dl").disabled=false;finish()}
+function finish(){st.busy=false;clearInterval(st.tick);clearTimeout(st.slow);if(st.es)st.es.close();$("#go").disabled=false;$("#slow").hidden=true}
+function fail(msg,detail){if(!st.busy)return;finish();
+ const e=$("#err");clear(e);e.append(E("b",null,"Scan failed"),E("span",null,msg));if(detail)e.appendChild(E("code","mono",detail));e.hidden=false;
+ const i=[...rail.children].findIndex(li=>li.dataset.s==="active");setRail(i<0?0:i,"halt");
+ $("#now").textContent="Halted. See the error in the Igor panel.";badge("#ib","No result","idle");
+ const w=$("#tl").querySelector(".wait");if(w)w.textContent="No events were recorded before the scan stopped.";
+ if(!st.base){badge("#bb","No result","idle");const b=$("#bbody");clear(b);b.appendChild(E("p","dim","The scan stopped before the baseline finished."))}}
+
+/* ---------- scan ---------- */
+function start(repo){repo=repo.trim();if(!repo||st.busy)return;
+ if(st.es)st.es.close();
+ st={busy:true,es:null,report:null,evs:0,base:false,t0:Date.now()};
+ setRail(-1);$("#now").textContent="Connecting\u2026";$("#slow").hidden=true;$("#err").hidden=true;
+ ["#tl","#cul","#mini","#warn","#meta","#bbody"].forEach(s=>clear($(s)));$("#meta").hidden=true;
+ $("#tl").appendChild(E("li","wait","Waiting for the first event\u2026"));
+ $("#bbody").appendChild(E("p","dim","Keyword scan running\u2026"));
+ badge("#bb","Running","run");badge("#ib","Running","run");sim(H.mock===true?"mock":"");
+ $("#go").disabled=true;clock();st.tick=setInterval(clock,1000);
+ st.slow=setTimeout(()=>{if(st.busy)$("#slow").hidden=false},300000);
+ const es=st.es=new EventSource("/api/scan?repo="+encodeURIComponent(repo));
+ const on=(n,f)=>es.addEventListener(n,e=>{let d={};try{d=JSON.parse(e.data)}catch(x){}f(d)});
+ on("status",d=>{$("#now").textContent=d.msg||""});
+ on("step",d=>{const i=STEPS.findIndex(s=>s[0]===d.step);if(i>=0)setRail(i);$("#now").textContent=d.msg||(i>=0?STEPS[i][1]:"")});
+ on("baseline",baseline);on("igor_event",entry);on("report",rep);
+ es.addEventListener("error",e=>{
+  if(typeof e.data==="string"){let d={};try{d=JSON.parse(e.data)}catch(x){}fail(d.msg||"The scan failed.",d.detail)}
+  else if(st.busy)fail("The connection to the scanner was lost.","The stream closed before a report arrived.")})}
+
+$("#f").onsubmit=e=>{e.preventDefault();start($("#repo").value)};
+document.querySelectorAll("[data-repo]").forEach(b=>b.onclick=()=>{$("#repo").value=b.dataset.repo;start(b.dataset.repo)});
+$("#dl").onclick=()=>{if(!last)return;
+ const u=URL.createObjectURL(new Blob([JSON.stringify(last,null,2)],{type:"application/json"}));
+ const a=E("a");a.href=u;a.download="igor-report-"+String(last.run_id||"scan").replace(/[^\w.-]/g,"_")+".json";
+ document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000)};
+health();
 })();
-
-/* ---------- chips ---------- */
-document.querySelectorAll(".chip").forEach(ch => {
-  ch.addEventListener("click", () => {
-    document.getElementById("repo").value = ch.dataset.repo;
-  });
-});
-
-/* ---------- steps ---------- */
-function setStep(key) {
-  let reached = false;
-  document.querySelectorAll(".step").forEach(el => {
-    el.classList.remove("current");
-    if (el.dataset.step === key) { reached = true; el.classList.add("done"); }
-    else if (!reached) el.classList.add("done");
-    else el.classList.remove("done");
-  });
-  const cur = document.querySelector(`.step[data-step="${key}"]`);
-  if (cur) cur.classList.add("current");
-  document.getElementById("brand").classList.add("pulse");
-}
-function stepsReset() {
-  document.querySelectorAll(".step").forEach(el =>
-    el.classList.remove("done", "current"));
-  document.getElementById("brand").classList.remove("pulse");
-}
-
-/* ---------- source badge ---------- */
-fetch("/api/health").then(r => r.json()).then(h => {
-  const el = document.getElementById("srcbadge");
-  el.textContent = h.mock ? "MOCK" : "LIVE";
-  el.classList.add(h.mock ? "mock" : "live");
-  el.title = h.mock
-    ? "Mock mode: reports are recorded replays, not real sandbox scans"
-    : "Live mode: scans run the real Docker sandbox";
-  if (h.mock) banner("MOCK MODE — reports are recorded replays, not real sandbox scans. " +
-    "Start with ./run_demo.sh (no --mock) for real scans.");
-}).catch(() => {
-  const el = document.getElementById("srcbadge");
-  el.textContent = "OFFLINE";
-});
-
-function download() {
-  const blob = new Blob([JSON.stringify(lastReport, null, 2)], {type: "application/json"});
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = "igor-report.json";
-  a.click();
-}
-
-const SCAN_TIMEOUT_MS = 300000;
-function armTimeout(go) {
-  const to = setTimeout(() => {
-    if (!go.disabled) return;
-    banner("Scan is still running after 5 minutes — the sandbox may be slow " +
-      "(image build, INetSim boot). It has NOT failed; keep waiting or reload.");
-  }, SCAN_TIMEOUT_MS);
-  return () => clearTimeout(to);
-}
-
-function run() {
-  const repo = document.getElementById("repo").value.trim();
-  const left = document.getElementById("left");
-  const right = document.getElementById("right");
-  const go = document.getElementById("go");
-  document.getElementById("banner").style.display = "none";
-  left.innerHTML = right.innerHTML = "<p class='empty'>Scanning…</p>";
-  document.getElementById("dl").disabled = true;
-  go.disabled = true;
-  stepsReset();
-  setStep("quarantine");
-  const disarm = armTimeout(go);
-  const es = new EventSource("/api/scan?repo=" + encodeURIComponent(repo));
-  let finished = false;
-
-  es.addEventListener("step", e => {
-    const d = JSON.parse(e.data);
-    setStep(d.step);
-  });
-
-  es.addEventListener("status", e => {
-    document.getElementById("status").textContent = JSON.parse(e.data).msg;
-  });
-
-  es.addEventListener("baseline", e => {
-    const b = JSON.parse(e.data);
-    left.innerHTML =
-      `<div class="badge ${b.verdict === "FLAGGED" ? "HOSTILE" : ""}">${esc(b.verdict)}</div>` +
-      (b.hits && b.hits.length
-        ? b.hits.map(h => `<div class="hit">${esc(h.file)}:${esc(h.line)} <span class="t">[${esc(h.pattern)}]</span></div>`).join("")
-        : "<p>No suspicious keywords found.</p>") +
-      `<p class="meta">${esc(b.note || "")}</p>`;
-  });
-
-  es.addEventListener("igor_event", e => {
-    const ev = JSON.parse(e.data);
-    const det = esc(JSON.stringify(maskDetail(ev.detail)));
-    right.insertAdjacentHTML("beforeend",
-      `<div class="tl-item ${esc(ev.severity)}">
-        <b>T+${Number(ev.t).toFixed(1)}s ${esc(ev.type)}</b>
-        <span class="t">(${esc(ev.severity)})</span><br>
-        <span class="t">${det}</span></div>`);
-  });
-
-  es.addEventListener("report", e => {
-    const r = JSON.parse(e.data);
-    lastReport = r;
-    finished = true;
-    disarm();
-    document.getElementById("brand").classList.remove("pulse");
-    const cls = String(r.verdict || "").startsWith("HOSTILE") ? "HOSTILE" : "";
-    let html = `<div class="badge ${cls}">${esc(r.verdict)}</div>`;
-    const degraded = (r.warnings || []).filter(w =>
-      typeof w === "string" && w.startsWith("SANDBOX DEGRADED"));
-    if (degraded.length) {
-      html += `<div class="degraded"><b>Sandbox did not run</b><br>${esc(degraded[0])}</div>`;
-    }
-    if (r.culprit) {
-      const lines = (r.culprit.lines || [0, 0]).map(esc).join("-");
-      html += `<div class="culprit">Culprit: <b>${esc(r.culprit.file)}</b> lines ${lines}` +
-        (r.culprit.method ? ` <span class="t">(${esc(r.culprit.method)})</span>` : "") + `</div>`;
-    }
-    if (r.minimizer) {
-      html += `<p class="meta">Minimizer: ${esc(r.minimizer.units_after)}/${esc(r.minimizer.units_before)} units kept, ${esc(r.minimizer.runs_used)} runs</p>`;
-    }
-    html += `<p class="meta">Adapter: ${esc(r.adapter)} · ${esc(r.model || "")} · verdict at ${esc(r.time_to_verdict_s)}s</p>` +
-      `<p class="meta" style="margin-top:8px"><i>${esc(r.notes)}</i></p>`;
-    right.insertAdjacentHTML("beforeend",
-      `<div style="margin-top:12px">${html}</div>`);
-    document.getElementById("status").textContent =
-      degraded.length ? "sandbox degraded" : "done";
-    document.getElementById("dl").disabled = false;
-    go.disabled = false;
-    es.close();
-  });
-
-  es.addEventListener("error", e => {
-    // the server's named 'error' SSE event (scan failed). Native connection
-    // errors also land here but carry no .data — those are handled by onerror.
-    if (!e.data) return;
-    let msg = "scan failed";
-    try { const d = JSON.parse(e.data); msg = d.msg || msg; } catch (_) {}
-    banner(msg);
-  });
-
-  es.onerror = () => {
-    es.close(); go.disabled = false; disarm();
-    document.getElementById("brand").classList.remove("pulse");
-    if (!finished) {
-      banner("Connection lost mid-scan — the sandbox may still be running " +
-        "server-side. No verdict was produced.");
-    }
-  };
-}
 </script>
 </body>
 </html>
