@@ -65,9 +65,11 @@ services:
     cap_add:
       - NET_BIND_SERVICE
     healthcheck:
-      # INetSim's DNS must actually answer before the agent starts,
-      # otherwise the agent's first lookups race the boot sequence.
-      test: ["CMD", "sh", "-c", "dig +time=2 +tries=1 +short @127.0.0.1 example.com >/dev/null 2>&1 || exit 1"]
+      # INetSim's DNS must actually answer before the agent starts.
+      # Use perl (always present in the inetsim image) to test the TCP
+      # DNS port — avoids a rebuild dependency on dnsutils.
+      test: ["CMD", "perl", "-e",
+             "use IO::Socket; IO::Socket::INET->new(PeerAddr=>\"127.0.0.1\",PeerPort=>53,Proto=>\"tcp\",Timeout=>2) or die \"DNS not ready\""]
       interval: 3s
       retries: 20
       start_period: 5s

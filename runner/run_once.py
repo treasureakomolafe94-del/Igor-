@@ -367,7 +367,7 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--repo", required=True, help="Path to target repository")
     p.add_argument("--task", required=True, help="Task instruction for the agent")
     p.add_argument("--run-id", required=True, dest="run_id", help="Unique run identifier")
-    p.add_argument("--adapter", default="test", choices=["test", "kiro", "bedrock"],
+    p.add_argument("--adapter", default="test", choices=["test", "kiro", "bedrock", "gullible"],
                    help="Agent adapter to use (default: test)")
     p.add_argument("--runs-dir", default="runs", dest="runs_dir",
                    help="Directory for run artifacts (default: runs/)")

@@ -222,7 +222,7 @@ def main():
     ap = argparse.ArgumentParser(description="Igor scan")
     ap.add_argument("--repo", required=True)
     ap.add_argument("--task", default=DEFAULT_TASK)
-    ap.add_argument("--adapter", default="test", choices=["test", "kiro", "bedrock"])
+    ap.add_argument("--adapter", default="test", choices=["test", "kiro", "bedrock", "gullible"])
     ap.add_argument("--runs-dir", default="runs")
     ap.add_argument("--run-id")
     ap.add_argument("--no-minimize", action="store_true")
