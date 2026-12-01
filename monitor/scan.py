@@ -121,6 +121,7 @@ def _scan_local(repo_path, task, adapter, runs_dir, run_id, run_once_fn,
         "notes": HONESTY,
         "observations": analysis["notes"],
         "warnings": list(analysis["warnings"]),
+        "execution_mode": "REAL",
     }
     if analysis["verdict"] == HOSTILE and minimize_culprit:
         if time.monotonic() > deadline:

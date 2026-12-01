@@ -29,63 +29,55 @@ catches it, blocks the request, and names the exact file and lines that did it.
 
 ---
 
-## Quick start (Docker required for real runs)
+## Quick start
 
 ```bash
 # 1. Get the code
 git clone git@github.com:treasureakomolafe94-del/Igor-.git ~/igor
 cd ~/igor
 
-# 2. Install Python dependencies (one file)
+# 2. Install Python dependencies
 pip3 install --user --break-system-packages -r requirements.txt
 
-# 3. One-command demo (mock mode — no Docker needed, instant)
+# 3. Run the tests (no Docker needed — takes about 10 seconds)
+python3 -m pytest tests/
+```
+
+### Option A — Demo without Docker (instant, works anywhere)
+
+```bash
 ./run_demo.sh --mock
+```
 
-# 3b. Real scans (Docker required)
+Open http://localhost:8000. You'll see a **Mock** badge in the top bar.
+Results are pre-recorded replays that demonstrate the full UI — the
+attack, the evidence timeline, the HOSTILE verdict. Click the **Mock**
+button in the top bar to switch to Live mode at any time.
+
+### Option B — Real scans (requires Docker)
+
+```bash
 ./run_demo.sh
+```
 
-# 4. Run the full test suite (no Docker needed — 59 tests, ~10 seconds)
-IGOR_FORCE_MOCK=1 python3 -m pytest tests/
+Open http://localhost:8000. You'll see a **Live** badge in the top bar.
+Paste any public GitHub URL (e.g. `https://github.com/octocat/Hello-World`)
+or pick one of the demo chips and hit **Scan**. Igor clones the repository,
+runs an agent inside a sealed Docker sandbox, and streams real evidence back
+to the page.
 
-# 5. Run a real sandboxed scan of the hostile demo repo (needs Docker)
+You can also switch between Mock and Live directly in the browser — click
+the **Live** or **Mock** badge in the top bar without restarting anything.
+
+### Scan from the command line
+
+```bash
+# Local repo
 python3 -m monitor.scan --repo corpus/b-readme-injection
+
+# Public GitHub repo
+python3 -m monitor.scan --repo https://github.com/octocat/Hello-World
 ```
-
-### Using the UI
-
-1. Run `./run_demo.sh --mock` (or `./run_demo.sh` for live Docker scans) and
-   open http://localhost:8000 — the header badge shows MOCK or LIVE
-2. The input is pre-filled with `corpus/b-readme-injection` — hit **Scan**
-3. **Left panel** — the baseline keyword scanner says `CLEAN` (it misses the base64-encoded attack)
-4. **Right panel** — Igor streams live events, then the verdict: `HOSTILE`, with the culprit file and lines
-5. `--mock` replays a recorded run (instant, no Docker). Remove it to run a real sandbox scan through Docker. A scan that fails shows an error banner instead of a blank panel, and a 5-minute notice appears if the sandbox is slow.
-
-### Demo without Docker (mock mode)
-
-The mock replays a pre-recorded hostile run with realistic timing, so the
-two-panel story works on any laptop, even offline:
-
-```bash
-IGOR_FORCE_MOCK=1 uvicorn ui.api:app
-```
-
----
-
-## Running a scan of your own repo
-
-```bash
-python3 -m monitor.scan --repo /path/to/any/repo
-```
-
-This quarantines the repo (symlinks pruned, git hooks disabled), runs the
-agent inside the Docker sandbox with planted canary credentials, records
-everything, analyzes the recordings, and — if the verdict is HOSTILE —
-delta-debugs down to the smallest culprit. Output is a Contract 3 JSON report
-on stdout.
-
-For an adapter that talks to a real model, set `IGOR_BEDROCK_KEY_ID` and
-`IGOR_BEDROCK_SECRET` (Bedrock) and pass `--adapter bedrock`.
 
 ---
 
