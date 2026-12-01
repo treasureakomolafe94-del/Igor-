@@ -14,9 +14,11 @@ from .variants import build_variant, text_units
 
 def reduce_units(units, test):
     """Halving search. test(subset) -> True if the subset still triggers.
-    Returns (kept, reason): "single" (one unit left), "interaction" (neither half
-    alone triggers: several units are needed together, or the run is not
-    reproducible), "budget" (run budget ran out), or "empty"."""
+
+    Returns (kept, reason): "single" (one unit left), "interaction" (neither
+    half alone triggers — several units interact, or the run is not
+    reproducible), "budget" (run budget ran out), or "empty".
+    """
     cur = list(units)
     if not cur:
         return cur, "empty"
@@ -42,6 +44,10 @@ def minimize(repo_path, files, analysis, task, run_once, budget, workdir) -> dic
     target = {e["type"] for e in analysis["events"]}
     memo, counter = {}, [0]
 
+    class IndeterminateRun(Exception):
+        """A rerun was degraded/unrecorded: the trigger result is unknown,
+        so delta debugging must STOP rather than discard a half (audit #12)."""
+
     def trigger(blank, line_filter):
         key = (frozenset(blank), tuple(sorted((f, tuple(sorted(v))) for f, v in line_filter.items())))
         if key in memo:
@@ -51,6 +57,11 @@ def minimize(repo_path, files, analysis, task, run_once, budget, workdir) -> dic
         build_variant(repo, variant, blank, line_filter)
         try:
             res = run_candidate(variant, task, run_once, analysis["run_id"], target, budget)
+            if res is None:
+                raise IndeterminateRun(
+                    "minimization rerun was degraded (sandbox unavailable) — "
+                    "the culprit cannot be narrowed reliably; reporting the "
+                    "smallest set found so far")
         finally:
             shutil.rmtree(variant, ignore_errors=True)
         memo[key] = res

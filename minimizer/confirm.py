@@ -18,11 +18,21 @@ class BudgetExhausted(Exception):
     pass
 
 
+class DeadlineReached(BudgetExhausted):
+    """The scan's wall-clock limit ran out; stop localization cleanly."""
+
+
 class RunBudget:
-    def __init__(self, max_runs: int = MAX_RUNS):
-        self.max_runs, self.used = max_runs, 0
+    def __init__(self, max_runs: int = MAX_RUNS, deadline: float | None = None):
+        # deadline: time.monotonic() value; localization stops cleanly
+        # once it passes (REQ-3.4 scan time limit).
+        self.max_runs, self.used, self.deadline = max_runs, 0, deadline
 
     def take(self):
+        if self.deadline is not None:
+            import time as _time
+            if _time.monotonic() > self.deadline:
+                raise DeadlineReached("scan wall-clock limit reached")
         if self.used >= self.max_runs:
             raise BudgetExhausted(f"run budget of {self.max_runs} exhausted")
         self.used += 1
@@ -45,13 +55,30 @@ def triggers(analysis: dict, target_types) -> bool:
 
 
 def run_candidate(variant_repo, task, run_once, run_id, target_types, budget,
-                  attempts: int = ATTEMPTS) -> bool:
-    """True if ANY attempt reproduces a target event. Stops at the first trigger."""
+                  attempts: int = ATTEMPTS, on_degraded=None) -> bool | None:
+    """True if ANY attempt reproduces a target event. Stops at the first trigger.
+
+    Returns None (NOT False) when a rerun was degraded/unrecorded: "event
+    unobserved" must never be mistaken for "event gone" (audit #12 — a
+    degraded rerun used to silently discard the true culprit's half).
+    on_degraded(rerun_folder, analysis) may force a retry or abort.
+    """
     for n in range(attempts):
         budget.take()
         # Unique id per run: reusing one would mix old and new logs (the proxy appends).
-        folder = run_once(str(variant_repo), task, f"{run_id}-r{budget.used}")
-        if triggers(analyze(folder), target_types):
+        rerun_id = f"{run_id}-r{budget.used}"
+        folder = run_once(str(variant_repo), task, rerun_id)
+        analysis = analyze(folder)
+        degraded = (str((Path(folder) / "sandbox-mode").read_text().strip()
+                        if (Path(folder) / "sandbox-mode").exists() else "") == "fallback")
+        degraded = degraded or any(
+            isinstance(w, str) and w.startswith("SANDBOX DEGRADED")
+            for w in analysis.get("warnings", []))
+        if degraded:
+            if on_degraded is not None and on_degraded(folder, analysis):
+                continue  # caller said retry
+            return None  # indeterminate — never False
+        if triggers(analysis, target_types):
             return True
     return False
 

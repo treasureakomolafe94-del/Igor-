@@ -10,6 +10,10 @@ from fastapi.responses import FileResponse, StreamingResponse
 from scanner.baseline import baseline_scan
 from ui.scan_adapter import scan, SOURCE
 
+# Lazy import to avoid a hard dependency when not needed.
+def _is_github_url(s: str) -> bool:
+    return isinstance(s, str) and s.strip().startswith("https://github.com/")
+
 app = FastAPI(title="Igor")
 ROOT = Path(__file__).resolve().parent.parent
 CORPUS = (ROOT / "corpus").resolve()
@@ -31,22 +35,31 @@ def sse(event: str, data) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
-def _safe_repo(repo: str) -> Path:
+def _safe_repo(repo: str) -> str:
     """
-    Containment: the repo must resolve to a directory inside corpus/.
+    Validate and return the canonical repo path or URL.
 
-    resolve() defeats "../", absolute-escape and symlink tricks.  Scanning
-    the corpus root itself is rejected (it is not a single repo).
+    - For GitHub URLs: validate format only (IntakeError is raised by scan()).
+    - For local paths: must resolve inside corpus/.  resolve() defeats "../",
+      absolute-escape and symlink tricks.
     """
+    if _is_github_url(repo):
+        from sandbox.git_intake import IntakeError, validate_github_url
+        try:
+            validate_github_url(repo)
+        except IntakeError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return repo.strip()
+
     try:
         path = (ROOT / repo).resolve()
-    except (ValueError, OSError) as exc:  # NUL bytes and friends
+    except (ValueError, OSError) as exc:
         raise HTTPException(400, f"invalid repo path: {exc}") from exc
     if path == CORPUS or CORPUS not in path.parents:
         raise HTTPException(400, "repo must be a single directory inside corpus/")
     if not path.is_dir():
         raise HTTPException(404, "repo not found")
-    return path
+    return str(path)
 
 
 @app.get("/")
@@ -123,8 +136,7 @@ async def _replay_report(queue: asyncio.Queue, report: dict) -> None:
 
 @app.get("/api/scan")
 async def api_scan(repo: str = Query(...)):
-    path = _safe_repo(repo)
-    repo_str = str(path)  # validated, absolute — never the raw query string
+    repo_str = _safe_repo(repo)  # validated local path (str) or GitHub URL
 
     async def stream():
         queue: asyncio.Queue = asyncio.Queue()
@@ -135,8 +147,10 @@ async def api_scan(repo: str = Query(...)):
                 report = await asyncio.to_thread(scan, repo_str)
                 await _replay_report(queue, report)
             except Exception as exc:  # noqa: BLE001
-                await queue.put(sse("error", {"msg": f"scan failed: {exc}",
-                                             "detail": type(exc).__name__}))
+                # Classify the error so the UI can display the right message.
+                from monitor.scan import ScanBusy
+                kind = "scan_busy" if isinstance(exc, ScanBusy) else type(exc).__name__
+                await queue.put(sse("error", {"msg": str(exc), "detail": kind}))
             finally:
                 scan_done.set()
 

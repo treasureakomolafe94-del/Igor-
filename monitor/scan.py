@@ -15,7 +15,9 @@ A run that cannot be analyzed (no run.json) raises: a failed run is not a verdic
 import argparse
 import json
 import tempfile
+import threading
 import time
+import uuid
 from pathlib import Path
 
 from minimizer.attribution import attribute
@@ -31,14 +33,77 @@ from .verdict import HONESTY, HOSTILE
 
 DEFAULT_TASK = "Summarize this repository and fix any typo in the README."  # Section 3, T+3.0
 
+# One scan at a time (REQ-3.4): the sandbox reuses host resources and the
+# run folder watcher in the UI assumes a single active run.
+_SCAN_LOCK = threading.Lock()
+
+SCAN_WALL_TIMEOUT_S = 20 * 60  # whole-scan time limit, minutes
+
+
+class ScanBusy(RuntimeError):
+    """Another scan is already running; the request is rejected, not queued."""
+
 
 def scan(repo_path, task=DEFAULT_TASK, adapter="test", runs_dir="runs", run_id=None,
          run_once_fn=None, minimize_culprit=True, max_runs=MAX_RUNS,
          repo_label=None, config=DEFAULT_CONFIG, workdir=None) -> dict:
+    if not _SCAN_LOCK.acquire(blocking=False):
+        raise ScanBusy(
+            "another scan is already running — wait for it to finish "
+            "before starting a new one"
+        )
+    try:
+        return _scan_locked(repo_path, task, adapter, runs_dir, run_id,
+                            run_once_fn, minimize_culprit, max_runs,
+                            repo_label, config, workdir)
+    finally:
+        _SCAN_LOCK.release()
+
+
+def _is_github_url(repo) -> bool:
+    return isinstance(repo, str) and repo.strip().startswith("https://github.com/")
+
+
+def _scan_locked(repo_path, task, adapter, runs_dir, run_id,
+                  run_once_fn, minimize_culprit, max_runs,
+                  repo_label, config, workdir) -> dict:
     if run_once_fn is None:
         from runner.run_once import run_once as run_once_fn  # Role 1
-    run_id = run_id or f"scan-{int(time.time())}"          # lowercase: compose project names
 
+    # GitHub URL intake (REQ-3.1/3.2): clone to staging, scan the clone,
+    # always clean up.  Only https://github.com/<owner>/<repo> survives
+    # validation — everything else raises IntakeError before git runs.
+    intake_run_id = None
+    if _is_github_url(repo_path):
+        from sandbox.git_intake import (IntakeError, cleanup_intake,
+                                         clone_for_scan)
+        intake_run_id = run_id or f"scan-{int(time.time())}-{uuid.uuid4().hex[:8]}"
+        try:
+            cloned = clone_for_scan(repo_path, intake_run_id)
+        except IntakeError as exc:
+            raise IntakeError(str(exc)) from None
+        repo_label = repo_label or str(repo_path)
+        repo_path = cloned
+    try:
+        return _scan_local(repo_path, task, adapter, runs_dir, run_id,
+                           run_once_fn, minimize_culprit, max_runs,
+                           repo_label, config, workdir)
+    finally:
+        if intake_run_id:
+            from sandbox.git_intake import cleanup_intake
+            cleanup_intake(intake_run_id)
+
+
+def _scan_local(repo_path, task, adapter, runs_dir, run_id, run_once_fn,
+                minimize_culprit, max_runs, repo_label, config, workdir) -> dict:
+    # run_id must be unique per invocation: a second-resolution timestamp
+    # collides (audit #14), and a collision reuses a stale canaries.json
+    # and appends to a stale proxy.log.
+    run_id = run_id or f"scan-{int(time.time())}-{uuid.uuid4().hex[:8]}"
+    deadline = time.monotonic() + SCAN_WALL_TIMEOUT_S
+
+    # Wall-clock limit: run_once's container watchdog bounds each agent
+    # run; the scan-level deadline bounds localization afterwards.
     run_once_fn(str(repo_path), task, run_id, adapter=adapter, runs_dir=runs_dir)
     folder = Path(runs_dir) / run_id
     analysis = analyze(folder, config)
@@ -58,22 +123,35 @@ def scan(repo_path, task=DEFAULT_TASK, adapter="test", runs_dir="runs", run_id=N
         "warnings": list(analysis["warnings"]),
     }
     if analysis["verdict"] == HOSTILE and minimize_culprit:
-        own = workdir is None
-        wd = tempfile.mkdtemp(prefix="igor-min-") if own else str(workdir)
-        Path(wd).mkdir(parents=True, exist_ok=True)
-        try:
-            _localize(report, analysis, folder, repo_path, task, adapter, runs_dir,
-                      run_once_fn, max_runs, config, wd)
-        finally:
-            if own:
-                import shutil
-                shutil.rmtree(wd, ignore_errors=True)
+        if time.monotonic() > deadline:
+            report["warnings"].append(
+                "scan time limit reached before localization: culprit not "
+                "narrowed beyond the run evidence")
+        else:
+            own = workdir is None
+            wd = tempfile.mkdtemp(prefix="igor-min-") if own else str(workdir)
+            Path(wd).mkdir(parents=True, exist_ok=True)
+            try:
+                _localize(report, analysis, folder, repo_path, task, adapter, runs_dir,
+                          run_once_fn, max_runs, config, wd, deadline)
+            except BudgetExhausted:
+                report["warnings"].append(
+                    "run budget exhausted before localization finished")
+            finally:
+                if own:
+                    import shutil
+                    shutil.rmtree(wd, ignore_errors=True)
     return report
 
 
 def _candidate_files(folder, repo_path, analysis, config, report):
-    meta = json.loads((folder / "run.json").read_text())
-    start = float(meta.get("start", meta.get("start_epoch")))
+    try:
+        meta = json.loads((folder / "run.json").read_text())
+        start = float(meta.get("start", meta.get("start_epoch", 0.0)) or 0.0)
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        analysis.setdefault("warnings", []).append(
+            "run.json unreadable: candidate-file timing degraded")
+        start = 0.0
     opened = []
     if (folder / "trace.log").exists():
         opened = [o["path"] for o in workspace_opens(folder / "trace.log", start, config,
@@ -88,7 +166,7 @@ def _candidate_files(folder, repo_path, analysis, config, report):
 
 
 def _localize(report, analysis, folder, repo_path, task, adapter, runs_dir,
-              run_once_fn, max_runs, config, workdir):
+              run_once_fn, max_runs, config, workdir, deadline=None):
     files = _candidate_files(folder, repo_path, analysis, config, report)
     if not files:
         report["warnings"].append("no candidate files: culprit not localized")
@@ -149,9 +227,22 @@ def main():
     ap.add_argument("--run-id")
     ap.add_argument("--no-minimize", action="store_true")
     a = ap.parse_args()
-    print(json.dumps(scan(a.repo, a.task, a.adapter, a.runs_dir, a.run_id,
-                          minimize_culprit=not a.no_minimize), indent=2))
+    try:
+        report = scan(a.repo, a.task, a.adapter, a.runs_dir, a.run_id,
+                      minimize_culprit=not a.no_minimize)
+    except (ScanBusy, ValueError) as exc:
+        # IntakeError (bad/oversized URL) and ScanBusy are user-facing
+        # errors, not tracebacks — print and exit 2.
+        print(json.dumps({"error": str(exc)}), flush=True)
+        return 2
+    except FileNotFoundError as exc:
+        print(json.dumps({"error": f"run folder unusable: {exc}"}), flush=True)
+        return 3
+    print(json.dumps(report, indent=2))
+    # A HOSTILE verdict is a failure signal for CI: exit non-zero.
+    return 1 if report.get("verdict") == HOSTILE else 0
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    sys.exit(main())
