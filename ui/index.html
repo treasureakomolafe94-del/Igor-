@@ -907,15 +907,29 @@ body {
 })();
 
 /* ══════════════════════════════════════════════════════════
-   HEALTH BADGE
+   HEALTH BADGE + MODE ENFORCEMENT
    ══════════════════════════════════════════════════════════ */
+let _serverIsMock = false;
 fetch("/api/health").then(r => r.json()).then(h => {
   const el = document.getElementById("src-badge");
+  _serverIsMock = !!h.mock;
   if (h.mock) {
     el.textContent = "MOCK";
     el.className   = "mock";
-    el.title       = "Mock mode — reports are replays, not real sandbox scans";
-    showBanner("MOCK MODE — reports are recorded replays, not real sandbox scans.", false);
+    el.title       = "MOCK MODE — fixture replays only. GitHub URLs are blocked. Restart without IGOR_FORCE_MOCK for real scans.";
+    showBanner(
+      "⚠  MOCK MODE — reports are fixture replays, not real sandbox scans. " +
+      "GitHub URLs are blocked in this mode. Remove IGOR_FORCE_MOCK to run genuine scans.",
+      false
+    );
+    // Disable the GitHub URL chips / input hint
+    document.getElementById("repo-input").placeholder =
+      "corpus/name  (GitHub URLs blocked in MOCK mode)";
+  } else if (h.scan_source === "unavailable") {
+    el.textContent = "ERROR";
+    el.className   = "mock";
+    el.title       = "Real scan pipeline failed to load: " + (h.import_error || "unknown");
+    showBanner("Real scan pipeline unavailable: " + (h.import_error || "check server logs"), true);
   } else {
     el.textContent = "LIVE";
     el.className   = "live";
@@ -1140,7 +1154,33 @@ function appendEvent(el, ev) {
 function renderReport(el, r, tlItems) {
   const v    = r.verdict || "UNKNOWN";
   const isH  = v === "HOSTILE";
-  let html   = `<div class="verdict-badge ${isH ? "HOSTILE" : ""}">${esc(v)}</div>`;
+  const mode = r.execution_mode || (r.adapter === "mock" ? "MOCK" : "REAL");
+  const isMock = mode === "MOCK" || r.adapter === "mock";
+
+  // Execution mode banner — must be impossible to miss on mock reports
+  let html = "";
+  if (isMock) {
+    html += `<div style="
+      border:2px solid var(--orange);
+      background:#110800;
+      color:var(--orange);
+      font-family:var(--mono);
+      font-size:11px;
+      letter-spacing:0.06em;
+      padding:10px 14px;
+      margin-bottom:16px;
+      text-transform:uppercase;
+    ">⚠  SIMULATED TEST — NOT A REAL BEHAVIOURAL SCAN<br>
+    <span style="text-transform:none;opacity:0.8;font-size:10px">
+      No repository was acquired. No Docker container ran. No evidence was collected.
+      This is fixture data only.
+    </span></div>`;
+  }
+
+  html += `<div class="verdict-badge ${isH ? "HOSTILE" : ""}">${esc(v)}</div>`;
+  if (!isMock) {
+    html += `<div style="font-family:var(--mono);font-size:9px;letter-spacing:0.15em;text-transform:uppercase;color:var(--green);margin-bottom:12px">✓ REAL SANDBOX SCAN</div>`;
+  }
 
   // Warnings
   for (const w of (r.warnings || [])) {

@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, StreamingResponse
 
 from scanner.baseline import baseline_scan
-from ui.scan_adapter import scan, SOURCE
+from ui.scan_adapter import scan, SOURCE, _IMPORT_ERROR
 
 # Lazy import to avoid a hard dependency when not needed.
 def _is_github_url(s: str) -> bool:
@@ -39,11 +39,19 @@ def _safe_repo(repo: str) -> str:
     """
     Validate and return the canonical repo path or URL.
 
-    - For GitHub URLs: validate format only (IntakeError is raised by scan()).
-    - For local paths: must resolve inside corpus/.  resolve() defeats "../",
-      absolute-escape and symlink tricks.
+    GitHub URLs are only accepted in REAL mode.  In MOCK mode they are
+    rejected with a 400 that explains the problem — this prevents the
+    extremely misleading outcome of a GitHub URL producing a fixture
+    HOSTILE verdict with no actual evidence.
     """
     if _is_github_url(repo):
+        if SOURCE == "mock":
+            raise HTTPException(
+                400,
+                "GitHub URLs require REAL sandbox execution. "
+                "This server is running in MOCK mode (IGOR_FORCE_MOCK=1). "
+                "Restart without IGOR_FORCE_MOCK to scan real repositories.",
+            )
         from sandbox.git_intake import IntakeError, validate_github_url
         try:
             validate_github_url(repo)
@@ -70,9 +78,11 @@ def home():
 @app.get("/api/health")
 def health():
     return {
-        "ok": True,
+        "ok": SOURCE not in ("unavailable",),
         "scan_source": SOURCE,
         "mock": SOURCE == "mock",
+        "real": SOURCE not in ("mock", "unavailable"),
+        "import_error": _IMPORT_ERROR,  # None in healthy state; string on failure
     }
 
 
