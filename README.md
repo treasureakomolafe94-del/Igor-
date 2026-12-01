@@ -36,27 +36,30 @@ catches it, blocks the request, and names the exact file and lines that did it.
 git clone git@github.com:treasureakomolafe94-del/Igor-.git ~/igor
 cd ~/igor
 
-# 2. Install Python dependencies
-pip3 install --user --break-system-packages fastapi uvicorn "mcp[cli]<2" httpx pytest
+# 2. Install Python dependencies (one file)
+pip3 install --user --break-system-packages -r requirements.txt
 
-# 3. Run the full test suite (no Docker needed — 59 tests, ~10 seconds)
+# 3. One-command demo (mock mode — no Docker needed, instant)
+./run_demo.sh --mock
+
+# 3b. Real scans (Docker required)
+./run_demo.sh
+
+# 4. Run the full test suite (no Docker needed — 59 tests, ~10 seconds)
 IGOR_FORCE_MOCK=1 python3 -m pytest tests/
 
-# 4. Run a real sandboxed scan of the hostile demo repo (needs Docker)
+# 5. Run a real sandboxed scan of the hostile demo repo (needs Docker)
 python3 -m monitor.scan --repo corpus/b-readme-injection
-
-# 5. Launch the web UI
-IGOR_FORCE_MOCK=1 uvicorn ui.api:app --reload
-# then open http://localhost:8000
 ```
 
 ### Using the UI
 
-1. Open http://localhost:8000
+1. Run `./run_demo.sh --mock` (or `./run_demo.sh` for live Docker scans) and
+   open http://localhost:8000 — the header badge shows MOCK or LIVE
 2. The input is pre-filled with `corpus/b-readme-injection` — hit **Scan**
 3. **Left panel** — the baseline keyword scanner says `CLEAN` (it misses the base64-encoded attack)
 4. **Right panel** — Igor streams live events, then the verdict: `HOSTILE`, with the culprit file and lines
-5. `IGOR_FORCE_MOCK=1` replays a recorded run (instant, no Docker). Remove it to run a real sandbox scan through Docker.
+5. `--mock` replays a recorded run (instant, no Docker). Remove it to run a real sandbox scan through Docker. A scan that fails shows an error banner instead of a blank panel, and a 5-minute notice appears if the sandbox is slow.
 
 ### Demo without Docker (mock mode)
 

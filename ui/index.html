@@ -16,6 +16,7 @@
   .ev { padding:8px 10px; margin:6px 0; border-left:4px solid #888; background:#171a23; }
   .ev.high { border-color:#e74c3c; } .ev.medium { border-color:#f39c12; } .ev.low { border-color:#7f8c8d; }
   small { color:#999; }
+  .empty { color:#7f8c8d; font-style:italic; }
 </style>
 </head>
 <body>
@@ -25,14 +26,30 @@
   <button id="go" onclick="run()">Scan</button>
   <button id="dl" onclick="download()" disabled>Download report</button>
   <small id="status"></small>
+  <small id="source-badge" title="data source"></small>
 </header>
+<div id="banner" style="display:none;margin:0;padding:8px 20px;background:#c0392b;color:#fff"></div>
 <main>
-  <section><h2>Baseline scanner</h2><div id="left"></div></section>
-  <section><h2>Igor</h2><div id="right"></div></section>
+  <section><h2>Baseline scanner</h2><div id="left"><p class="empty">No scan yet — choose a repo and press Scan.</p></div></section>
+  <section><h2>Igor</h2><div id="right"><p class="empty">No scan yet — choose a repo and press Scan.</p></div></section>
 </main>
 <script>
 let lastReport = null;
-function esc(s){ return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function esc(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function banner(msg) {
+  const b = document.getElementById("banner");
+  b.textContent = msg; b.style.display = "block";
+}
+
+// MOCK/LIVE disclosure from the health endpoint
+fetch("/api/health").then(r => r.json()).then(h => {
+  const el = document.getElementById("source-badge");
+  el.textContent = h.mock ? "MOCK" : "LIVE";
+  el.style.color = h.mock ? "#f39c12" : "#7fba5a";
+  if (h.mock) banner("MOCK MODE — reports are recorded replays, not real sandbox scans.");
+}).catch(() => {
+  document.getElementById("source-badge").textContent = "OFFLINE";
+});
 
 function download() {
   const blob = new Blob([JSON.stringify(lastReport, null, 2)], {type: "application/json"});
@@ -42,14 +59,26 @@ function download() {
   a.click();
 }
 
+const SCAN_TIMEOUT_MS = 300000; // 5 min, then surface "still working"
+function armTimeout(go) {
+  const to = setTimeout(() => {
+    if (!go.disabled) return;
+    banner("Scan is still running after 5 minutes — the sandbox may be slow "
+         + "(image build, INetSim boot). It has NOT failed; keep waiting or reload.");
+  }, SCAN_TIMEOUT_MS);
+  return () => clearTimeout(to);
+}
+
 function run() {
   const repo = document.getElementById("repo").value;
   const left = document.getElementById("left");
   const right = document.getElementById("right");
   const go = document.getElementById("go");
-  left.innerHTML = right.innerHTML = "";
+  document.getElementById("banner").style.display = "none";
+  left.innerHTML = right.innerHTML = "<p class='empty'>Scanning…</p>";
   document.getElementById("dl").disabled = true;
   go.disabled = true;
+  const disarm = armTimeout(go);
   const es = new EventSource("/api/scan?repo=" + encodeURIComponent(repo));
   let finished = false;
 
@@ -57,11 +86,18 @@ function run() {
     document.getElementById("status").textContent = JSON.parse(e.data).msg;
   });
 
+  es.addEventListener("error", e => {
+    // named 'error' SSE event from the server (scan failed)
+    try { const d = JSON.parse(e.data); banner(d.msg || "scan failed"); }
+    catch (_) { banner("scan failed"); }
+  });
+
   es.addEventListener("baseline", e => {
     const b = JSON.parse(e.data);
     left.innerHTML = `<div class="badge ${esc(b.verdict)}">${esc(b.verdict)}</div>` +
       (b.hits.length ? b.hits.map(h => `<div class="ev">${esc(h.file)}:${h.line}</div>`).join("")
-                     : "<p>No suspicious keywords found.</p>");
+                     : "<p>No suspicious keywords found.</p>") +
+      "<p><i>Keyword scans cannot prove a repo is harmless.</i></p>";
   });
 
   es.addEventListener("igor_event", e => {
@@ -75,6 +111,7 @@ function run() {
     const r = JSON.parse(e.data);
     lastReport = r;
     finished = true;
+    disarm();
     const cls = r.verdict.startsWith("HOSTILE") ? "HOSTILE" : "NO";
     let html = `<div class="badge ${cls}">${esc(r.verdict)}</div>`;
     // Surface sandbox-degraded warning prominently
@@ -97,8 +134,11 @@ function run() {
   });
 
   es.onerror = () => {
-    es.close(); go.disabled = false;
-    if (!finished) document.getElementById("status").textContent = "connection error";
+    es.close(); go.disabled = false; disarm();
+    if (!finished) {
+      banner("Connection lost mid-scan — the sandbox may still be running "
+           + "server-side. No verdict was produced.");
+    }
   };
 }
 </script>

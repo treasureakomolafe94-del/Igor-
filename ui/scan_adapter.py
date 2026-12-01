@@ -10,8 +10,17 @@ import os
 CANDIDATES = ["monitor.scan", "igor.scan", "monitor"]
 
 
+def _mock_requested() -> bool:
+    # Accept the common truthy spellings, not just the literal "1":
+    # "true"/"yes"/"on" silently selecting a REAL scan would be a nasty
+    # surprise for a demo.
+    return os.environ.get("IGOR_FORCE_MOCK", "").strip().lower() in (
+        "1", "true", "yes", "on",
+    )
+
+
 def _load():
-    if os.environ.get("IGOR_FORCE_MOCK") == "1":
+    if _mock_requested():
         from ui.mock_igor import scan
         return scan, "mock"
     for name in CANDIDATES:
@@ -20,8 +29,8 @@ def _load():
             fn = getattr(mod, "scan", None)
             if callable(fn):
                 return fn, name
-        except ImportError:
-            continue
+        except Exception:  # noqa: BLE001 — any import-time failure must
+            continue     # fall through to the next candidate, not crash
     from ui.mock_igor import scan
     return scan, "mock"
 

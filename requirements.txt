@@ -1,0 +1,12 @@
+# Igor — one-file install for UI, monitor, tests and MCP server.
+# Tested with Python 3.12.
+fastapi>=0.110
+uvicorn>=0.29
+# uvicorn[standard] pulls in websockets; the system websockets package can
+# be incompatible with the installed uvicorn and breaks server startup, so
+# plain uvicorn is used and the server is started with `--ws none`
+# (the UI has no websocket endpoints). See run_demo.sh.
+httpx>=0.27
+pytest>=8
+# MCP server (igor_mcp/). mcp 2.x renamed FastMCP — stay on 1.x.
+mcp[cli]>=1.2,<2
