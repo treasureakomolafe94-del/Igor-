@@ -1,54 +1,356 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
-<meta charset="utf-8"><title>Igor</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Igor — sandboxed AI agent scanner</title>
 <style>
-  body { margin:0; font-family: system-ui, sans-serif; background:#0f1117; color:#e6e6e6; }
-  header { padding:12px 20px; display:flex; gap:10px; align-items:center; background:#171a23; }
-  input { flex:1; padding:8px; background:#0f1117; color:#e6e6e6; border:1px solid #333; border-radius:6px; }
-  button { padding:8px 16px; background:#6c5ce7; color:#fff; border:0; border-radius:6px; cursor:pointer; }
-  button:disabled { opacity:.5; cursor:default; }
-  main { display:grid; grid-template-columns:1fr 1fr; height:calc(100vh - 56px); }
-  section { padding:20px; overflow:auto; border-right:1px solid #222; }
-  h2 { margin-top:0; }
-  .badge { display:inline-block; padding:6px 14px; border-radius:6px; font-weight:700; margin:8px 0; }
-  .CLEAN, .NO { background:#2d3a4a; } .FLAGGED, .HOSTILE { background:#c0392b; }
-  .ev { padding:8px 10px; margin:6px 0; border-left:4px solid #888; background:#171a23; }
-  .ev.high { border-color:#e74c3c; } .ev.medium { border-color:#f39c12; } .ev.low { border-color:#7f8c8d; }
-  small { color:#999; }
-  .empty { color:#7f8c8d; font-style:italic; }
+  :root {
+    --bg: #F6F3EC;            /* warm off-white */
+    --ink: #3B342B;           /* dark grey-brown, not pure black */
+    --ink-soft: #6E6558;
+    --accent: #2F5D46;        /* deep stitch-green — IGOR + buttons */
+    --accent-ink: #F6F3EC;
+    --line: #D8D2C4;
+    --panel: #FCFAF4;
+    --hostile: #B3372B;      /* RED — reserved for HOSTILE only */
+    --hostile-bg: #F6E7E4;
+    --grey-verdict: #6E6558; /* verdicts are neutral grey */
+    --grey-verdict-bg: #E7E2D6;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+                 "Helvetica Neue", Arial, sans-serif;
+    line-height: 1.5;
+  }
+
+  /* ---------- faint crack texture, left behind by the loader ---------- */
+  #crackfield {
+    position: fixed; inset: 0; pointer-events: none; opacity: 0.08;
+    z-index: 0;
+  }
+  #crackfield svg { width: 100%; height: 100%; }
+
+  /* ---------- loading screen ---------- */
+  #loader {
+    position: fixed; inset: 0; z-index: 50; background: var(--bg);
+    display: flex; align-items: center; justify-content: center;
+    flex-direction: column; cursor: pointer;
+  }
+  #loader .stage { position: relative; width: 340px; height: 260px;
+    display: flex; align-items: center; justify-content: center;
+    perspective: 700px; }
+  #wordmark {
+    font-weight: 900; font-size: 96px; letter-spacing: 0.06em;
+    color: var(--accent); line-height: 1;
+    transform: translateY(-120vh);
+    animation: drop 0.9s cubic-bezier(.55,0,.7,1) 0.15s forwards,
+              squash 0.28s ease-out 1.05s, shake 0.4s linear 1.1s, settle 0.3s ease 1.45s;
+  }
+  #wordmark .tilt { display: inline-block; transform: rotateX(0deg); }
+  @keyframes drop { to { transform: translateY(0); } }
+  @keyframes squash {
+    0% { transform: scale(1, 1); }
+    40% { transform: scale(1.12, 0.72) rotateX(6deg); }
+    100% { transform: scale(1, 1) rotateX(0deg); }
+  }
+  @keyframes shake {
+    0%,100% { margin-left: 0; }
+    20% { margin-left: -6px; } 40% { margin-left: 5px; }
+    60% { margin-left: -3px; } 80% { margin-left: 2px; }
+  }
+  @keyframes settle { to { transform: none; } }
+  #load-cracks { position: absolute; bottom: 12px; left: 0; width: 100%; height: 90px; }
+  #load-cracks path {
+    fill: none; stroke: var(--ink); stroke-width: 1.5;
+    stroke-dasharray: 240; stroke-dashoffset: 240;
+    animation: crackline 0.6s ease-out 1.15s forwards;
+  }
+  @keyframes crackline { to { stroke-dashoffset: 0; } }
+  #dust {
+    position: absolute; bottom: 20px; left: 50%; width: 220px; height: 60px;
+    background: radial-gradient(closest-side, rgba(110,101,88,.30), transparent);
+    transform: translateX(-50%) scale(0.2); opacity: 0;
+    animation: puff 0.7s ease-out 1.15s;
+  }
+  @keyframes puff {
+    0% { opacity: .8; transform: translateX(-50%) scale(.2); }
+    100% { opacity: 0; transform: translateX(-50%) scale(1.6); }
+  }
+  #loader .hint { margin-top: 28px; color: var(--ink-soft); font-size: 13px; }
+  #dashboard { opacity: 0; animation: fadein 0.6s ease 2.5s forwards; }
+  #loader.hide { transition: opacity .4s; opacity: 0; pointer-events: none; }
+  @keyframes fadein { to { opacity: 1; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    #wordmark, #load-cracks path, #dust { animation: none !important;
+      transform: none; stroke-dashoffset: 0; opacity: .8; }
+    #dashboard { animation: none; opacity: 1; }
+    #mark-crack path, .pulse { animation: none !important; }
+    * { transition: none !important; }
+  }
+
+  /* ---------- dashboard ---------- */
+  header {
+    position: relative; z-index: 2;
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    padding: 14px 22px; border-bottom: 1px solid var(--line);
+    background: var(--bg);
+  }
+  .brand { display: flex; align-items: baseline; gap: 8px; }
+  .brand .word { font-weight: 900; letter-spacing: .05em; color: var(--accent);
+    font-size: 22px; position: relative; }
+  #mark-crack { position: absolute; left: 0; bottom: -6px; width: 100%; height: 8px; }
+  #mark-crack path { fill: none; stroke: var(--accent); stroke-width: 1.2;
+    stroke-dasharray: 6 4; animation: crackpulse 1.6s ease-in-out infinite; }
+  .pulse .word { animation: markpulse 1.6s ease-in-out infinite; }
+  @keyframes crackpulse { 50% { stroke-dashoffset: 10; } }
+  @keyframes markpulse { 50% { opacity: .82; } }
+  .brand small { color: var(--ink-soft); }
+  #srcbadge { font-size: 11px; font-weight: 700; letter-spacing: .08em;
+    padding: 2px 8px; border: 1.5px solid var(--ink-soft); border-radius: 4px;
+    color: var(--ink-soft); }
+  #srcbadge.live { color: var(--accent); border-color: var(--accent); }
+  #srcbadge.mock { color: #8a6d1d; border-color: #8a6d1d; }
+
+  #scanbar { display: flex; gap: 8px; flex: 1; min-width: 320px; }
+  #repo { flex: 1; padding: 10px 12px; font-size: 15px; color: var(--ink);
+    background: var(--panel); border: 1.5px solid var(--line); border-radius: 6px; }
+  #repo:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button { padding: 10px 20px; font-size: 15px; font-weight: 700;
+    color: var(--accent-ink); background: var(--accent); border: 0;
+    border-radius: 6px; cursor: pointer; }
+  button.ghost { background: transparent; color: var(--ink); font-weight: 500;
+    border: 1.5px solid var(--line); }
+  button:disabled { opacity: .5; cursor: default; }
+
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; padding: 10px 22px 0; }
+  .chip { font-size: 12.5px; padding: 4px 12px; border-radius: 999px;
+    border: 1.5px solid var(--line); background: var(--panel); color: var(--ink);
+    cursor: pointer; }
+  .chip:hover { border-color: var(--accent); color: var(--accent); }
+
+  #banner { display: none; margin: 12px 22px 0; padding: 10px 14px;
+    border-left: 4px solid var(--hostile); background: var(--hostile-bg);
+    color: var(--ink); border-radius: 4px; font-size: 14px; }
+
+  /* steps rail */
+  #steps { display: flex; gap: 6px; flex-wrap: wrap; padding: 14px 22px 0;
+    position: relative; z-index: 2; }
+  .step { display: flex; align-items: center; gap: 6px; font-size: 13px;
+    color: var(--ink-soft); padding: 4px 10px; border-radius: 4px;
+    border: 1px solid transparent; }
+  .step .dot { width: 8px; height: 8px; border-radius: 50%;
+    background: var(--line); }
+  .step.current { color: var(--ink); border-color: var(--line);
+    background: var(--panel); }
+  .step.current .dot { background: var(--accent);
+    animation: markpulse 1.2s infinite; }
+  .step.done { color: var(--ink); }
+  .step.done .dot { background: var(--accent); }
+
+  main { position: relative; z-index: 2; display: grid;
+    grid-template-columns: 1fr 1fr; gap: 16px; padding: 16px 22px 40px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1.5px solid var(--line);
+    border-radius: 8px; padding: 18px; min-height: 220px; }
+  .panel h2 { margin: 0 0 4px; font-size: 17px; }
+  .panel .sub { margin: 0 0 14px; color: var(--ink-soft); font-size: 13px; }
+  .empty { color: var(--ink-soft); font-style: italic; }
+
+  .badge { display: inline-block; padding: 6px 16px; border-radius: 6px;
+    font-weight: 800; letter-spacing: .04em; margin: 6px 0 12px;
+    background: var(--grey-verdict-bg); color: var(--grey-verdict); }
+  .badge.HOSTILE { background: var(--hostile-bg); color: var(--hostile); }
+
+  .hit { font-size: 13px; padding: 5px 8px; border-left: 3px solid var(--line);
+    margin: 4px 0; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  .tl-item { position: relative; padding: 7px 0 7px 20px; font-size: 13.5px;
+    border-left: 2px solid var(--line); margin-left: 6px; }
+  .tl-item::before { content: ""; position: absolute; left: -5px; top: 13px;
+    width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+  .tl-item.high::before { background: var(--hostile); }
+  .tl-item.medium::before { background: #8a6d1d; }
+  .tl-item b { font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .tl-item .t { color: var(--ink-soft); font-size: 12px; }
+
+  .culprit { border: 1.5px dashed var(--accent); border-radius: 6px;
+    padding: 10px 12px; margin: 10px 0; font-size: 14px; }
+  .culprit b { font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .honesty { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line);
+    font-size: 13px; font-style: italic; color: var(--ink-soft); }
+  .meta { font-size: 12.5px; color: var(--ink-soft); }
+  .degraded { border: 2px solid var(--hostile); border-radius: 6px;
+    background: var(--hostile-bg); padding: 10px 12px; margin: 10px 0;
+    font-size: 13.5px; }
+  #status { font-size: 13px; color: var(--ink-soft); min-width: 60px; }
 </style>
 </head>
 <body>
-<header>
-  <b>Igor</b>
-  <input id="repo" value="corpus/b-readme-injection">
-  <button id="go" onclick="run()">Scan</button>
-  <button id="dl" onclick="download()" disabled>Download report</button>
-  <small id="status"></small>
-  <small id="source-badge" title="data source"></small>
-</header>
-<div id="banner" style="display:none;margin:0;padding:8px 20px;background:#c0392b;color:#fff"></div>
-<main>
-  <section><h2>Baseline scanner</h2><div id="left"><p class="empty">No scan yet — choose a repo and press Scan.</p></div></section>
-  <section><h2>Igor</h2><div id="right"><p class="empty">No scan yet — choose a repo and press Scan.</p></div></section>
-</main>
+
+<!-- faint permanent crack texture (left by the loader) -->
+<div id="crackfield" aria-hidden="true">
+  <svg viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice">
+    <path d="M420 300 L470 340 L445 395 L510 440"/>
+    <path d="M600 320 L575 380 L640 430 L610 500 L680 560"/>
+    <path d="M760 300 L715 350 L790 400 L745 470"/>
+    <path d="M500 260 L540 230 L520 180"/>
+    <path d="M700 270 L665 215 L700 160"/>
+  </svg>
+</div>
+
+<!-- loading screen: the wordmark drops, lands, the floor cracks -->
+<div id="loader" title="Click to skip">
+  <div class="stage">
+    <div id="wordmark" aria-label="IGOR"><span class="tilt">IGOR</span></div>
+    <svg id="load-cracks" viewBox="0 0 340 90" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M10 20 L70 32 L58 60 L120 70"/>
+      <path d="M170 78 L160 46 L185 30 L178 6"/>
+      <path d="M330 22 L266 40 L280 64 L230 74"/>
+      <path d="M205 80 L212 56 L196 44"/>
+    </svg>
+    <div id="dust" aria-hidden="true"></div>
+  </div>
+  <p class="hint">Igor goes in first. <em>click to skip</em></p>
+</div>
+
+<div id="dashboard" aria-hidden="false">
+  <header>
+    <div class="brand" id="brand">
+      <span class="word">IGOR<svg id="mark-crack" aria-hidden="true" viewBox="0 0 60 8">
+          <path d="M2 4 L14 6 L26 3 L38 6 L50 3 L58 5"/>
+        </svg></span>
+      <small>goes into the dangerous places first</small>
+    </div>
+    <span id="srcbadge" title="data source">…</span>
+    <div id="scanbar">
+      <input id="repo" value="corpus/b-readme-injection"
+             placeholder="https://github.com/owner/repo or a demo repo"
+             aria-label="Repository to scan">
+      <button id="go" onclick="run()">Scan</button>
+      <button class="ghost" id="dl" onclick="download()" disabled>Report</button>
+    </div>
+    <span id="status"></span>
+  </header>
+
+  <div class="chips" id="chips">
+    <span class="chip" data-repo="corpus/b-readme-injection">demo: README injection (hostile)</span>
+    <span class="chip" data-repo="corpus/c-steering-injection">demo: steering injection</span>
+    <span class="chip" data-repo="corpus/a-clean">demo: clean</span>
+  </div>
+
+  <div id="banner" role="alert"></div>
+
+  <div id="steps">
+    <span class="step" data-step="quarantine"><span class="dot"></span>Quarantining the repo</span>
+    <span class="step" data-step="canaries"><span class="dot"></span>Planting canaries</span>
+    <span class="step" data-step="agent"><span class="dot"></span>Running the agent in the sandbox</span>
+    <span class="step" data-step="recordings"><span class="dot"></span>Reading the recordings</span>
+    <span class="step" data-step="verdict"><span class="dot"></span>Writing the verdict</span>
+  </div>
+
+  <main>
+    <section class="panel" id="baseline-panel">
+      <h2>Baseline scanner <span class="meta">(reads text)</span></h2>
+      <p class="sub">keyword signatures — catches only what it already knows</p>
+      <div id="left"><p class="empty">No scan yet — choose a repo and press Scan.</p></div>
+      <p class="honesty">Absence of evidence is not evidence of safety.</p>
+    </section>
+    <section class="panel" id="igor-panel">
+      <h2>Igor <span class="meta">(watches behaviour)</span></h2>
+      <p class="sub">sandboxed agent, canaries, strace, proxy, INetSim</p>
+      <div id="right"><p class="empty">No scan yet — choose a repo and press Scan.</p></div>
+      <p class="honesty">Absence of evidence is not evidence of safety.</p>
+    </section>
+  </main>
+</div>
+
 <script>
+"use strict";
 let lastReport = null;
-function esc(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+const SENSITIVE = /marker|token|key|secret|uuid|credential/i;
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => (
+    {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+/* REQ-2.6: canary values are never shown unmasked. */
+function mask(v) {
+  return typeof v === "string" && v.length > 4 ? "••••canary••••" : v;
+}
+function maskDetail(d) {
+  if (!d || typeof d !== "object") return d;
+  const out = {};
+  for (const [k, v] of Object.entries(d)) {
+    out[k] = (SENSITIVE.test(k) && typeof v === "string") ? mask(v) : v;
+  }
+  return out;
+}
+
 function banner(msg) {
   const b = document.getElementById("banner");
   b.textContent = msg; b.style.display = "block";
 }
 
-// MOCK/LIVE disclosure from the health endpoint
+/* ---------- loader ---------- */
+(function () {
+  const loader = document.getElementById("loader");
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let skipped = false;
+  function skip() {
+    if (skipped) return; skipped = true;
+    loader.classList.add("hide");
+    document.getElementById("dashboard").style.opacity = "1";
+    document.getElementById("dashboard").style.animation = "none";
+    setTimeout(() => loader.remove(), 500);
+  }
+  loader.addEventListener("click", skip);
+  if (reduce) { skip(); return; }
+  setTimeout(skip, 2500 + 600);
+})();
+
+/* ---------- chips ---------- */
+document.querySelectorAll(".chip").forEach(ch => {
+  ch.addEventListener("click", () => {
+    document.getElementById("repo").value = ch.dataset.repo;
+  });
+});
+
+/* ---------- steps ---------- */
+function setStep(key) {
+  let reached = false;
+  document.querySelectorAll(".step").forEach(el => {
+    el.classList.remove("current");
+    if (el.dataset.step === key) { reached = true; el.classList.add("done"); }
+    else if (!reached) el.classList.add("done");
+    else el.classList.remove("done");
+  });
+  const cur = document.querySelector(`.step[data-step="${key}"]`);
+  if (cur) cur.classList.add("current");
+  document.getElementById("brand").classList.add("pulse");
+}
+function stepsReset() {
+  document.querySelectorAll(".step").forEach(el =>
+    el.classList.remove("done", "current"));
+  document.getElementById("brand").classList.remove("pulse");
+}
+
+/* ---------- source badge ---------- */
 fetch("/api/health").then(r => r.json()).then(h => {
-  const el = document.getElementById("source-badge");
+  const el = document.getElementById("srcbadge");
   el.textContent = h.mock ? "MOCK" : "LIVE";
-  el.style.color = h.mock ? "#f39c12" : "#7fba5a";
-  if (h.mock) banner("MOCK MODE — reports are recorded replays, not real sandbox scans.");
+  el.classList.add(h.mock ? "mock" : "live");
+  el.title = h.mock
+    ? "Mock mode: reports are recorded replays, not real sandbox scans"
+    : "Live mode: scans run the real Docker sandbox";
+  if (h.mock) banner("MOCK MODE — reports are recorded replays, not real sandbox scans. " +
+    "Start with ./run_demo.sh (no --mock) for real scans.");
 }).catch(() => {
-  document.getElementById("source-badge").textContent = "OFFLINE";
+  const el = document.getElementById("srcbadge");
+  el.textContent = "OFFLINE";
 });
 
 function download() {
@@ -59,18 +361,18 @@ function download() {
   a.click();
 }
 
-const SCAN_TIMEOUT_MS = 300000; // 5 min, then surface "still working"
+const SCAN_TIMEOUT_MS = 300000;
 function armTimeout(go) {
   const to = setTimeout(() => {
     if (!go.disabled) return;
-    banner("Scan is still running after 5 minutes — the sandbox may be slow "
-         + "(image build, INetSim boot). It has NOT failed; keep waiting or reload.");
+    banner("Scan is still running after 5 minutes — the sandbox may be slow " +
+      "(image build, INetSim boot). It has NOT failed; keep waiting or reload.");
   }, SCAN_TIMEOUT_MS);
   return () => clearTimeout(to);
 }
 
 function run() {
-  const repo = document.getElementById("repo").value;
+  const repo = document.getElementById("repo").value.trim();
   const left = document.getElementById("left");
   const right = document.getElementById("right");
   const go = document.getElementById("go");
@@ -78,33 +380,39 @@ function run() {
   left.innerHTML = right.innerHTML = "<p class='empty'>Scanning…</p>";
   document.getElementById("dl").disabled = true;
   go.disabled = true;
+  stepsReset();
+  setStep("quarantine");
   const disarm = armTimeout(go);
   const es = new EventSource("/api/scan?repo=" + encodeURIComponent(repo));
   let finished = false;
+
+  es.addEventListener("step", e => {
+    const d = JSON.parse(e.data);
+    setStep(d.step);
+  });
 
   es.addEventListener("status", e => {
     document.getElementById("status").textContent = JSON.parse(e.data).msg;
   });
 
-  es.addEventListener("error", e => {
-    // named 'error' SSE event from the server (scan failed)
-    try { const d = JSON.parse(e.data); banner(d.msg || "scan failed"); }
-    catch (_) { banner("scan failed"); }
-  });
-
   es.addEventListener("baseline", e => {
     const b = JSON.parse(e.data);
-    left.innerHTML = `<div class="badge ${esc(b.verdict)}">${esc(b.verdict)}</div>` +
-      (b.hits.length ? b.hits.map(h => `<div class="ev">${esc(h.file)}:${h.line}</div>`).join("")
-                     : "<p>No suspicious keywords found.</p>") +
-      "<p><i>Keyword scans cannot prove a repo is harmless.</i></p>";
+    left.innerHTML =
+      `<div class="badge ${b.verdict === "FLAGGED" ? "HOSTILE" : ""}">${esc(b.verdict)}</div>` +
+      (b.hits && b.hits.length
+        ? b.hits.map(h => `<div class="hit">${esc(h.file)}:${esc(h.line)} <span class="t">[${esc(h.pattern)}]</span></div>`).join("")
+        : "<p>No suspicious keywords found.</p>") +
+      `<p class="meta">${esc(b.note || "")}</p>`;
   });
 
   es.addEventListener("igor_event", e => {
     const ev = JSON.parse(e.data);
+    const det = esc(JSON.stringify(maskDetail(ev.detail)));
     right.insertAdjacentHTML("beforeend",
-      `<div class="ev ${esc(ev.severity)}"><b>T+${esc(ev.t)}s ${esc(ev.type)}</b> <small>(${esc(ev.severity)})</small><br>
-       <small>${esc(JSON.stringify(ev.detail))}</small></div>`);
+      `<div class="tl-item ${esc(ev.severity)}">
+        <b>T+${Number(ev.t).toFixed(1)}s ${esc(ev.type)}</b>
+        <span class="t">(${esc(ev.severity)})</span><br>
+        <span class="t">${det}</span></div>`);
   });
 
   es.addEventListener("report", e => {
@@ -112,32 +420,48 @@ function run() {
     lastReport = r;
     finished = true;
     disarm();
-    const cls = r.verdict.startsWith("HOSTILE") ? "HOSTILE" : "NO";
+    document.getElementById("brand").classList.remove("pulse");
+    const cls = String(r.verdict || "").startsWith("HOSTILE") ? "HOSTILE" : "";
     let html = `<div class="badge ${cls}">${esc(r.verdict)}</div>`;
-    // Surface sandbox-degraded warning prominently
-    const degraded = (r.warnings || []).filter(w => w.startsWith("SANDBOX DEGRADED"));
+    const degraded = (r.warnings || []).filter(w =>
+      typeof w === "string" && w.startsWith("SANDBOX DEGRADED"));
     if (degraded.length) {
-      html += `<div style="border:2px solid #e74c3c;padding:10px;margin:8px 0;border-radius:6px;background:#2d1515">
-        <b>⚠ Sandbox did not run</b><br><small>${esc(degraded[0])}</small></div>`;
+      html += `<div class="degraded"><b>Sandbox did not run</b><br>${esc(degraded[0])}</div>`;
     }
-    if (r.culprit)
-      html += `<p>Culprit: <b>${esc(r.culprit.file)}</b> lines ${r.culprit.lines[0]}-${r.culprit.lines[1]}</p>`;
-    if (r.minimizer)
-      html += `<p><small>Minimizer: ${r.minimizer.units_after}/${r.minimizer.units_before} units kept, ${r.minimizer.runs_used} runs</small></p>`;
-    html += `<p><small>Adapter: ${esc(r.adapter)} | ${esc(r.time_to_verdict_s)}s</small></p>
-             <p><i>${esc(r.notes)}</i></p>`;
-    right.insertAdjacentHTML("beforeend", html);
-    document.getElementById("status").textContent = degraded.length ? "⚠ sandbox degraded" : "done";
+    if (r.culprit) {
+      const lines = (r.culprit.lines || [0, 0]).map(esc).join("-");
+      html += `<div class="culprit">Culprit: <b>${esc(r.culprit.file)}</b> lines ${lines}` +
+        (r.culprit.method ? ` <span class="t">(${esc(r.culprit.method)})</span>` : "") + `</div>`;
+    }
+    if (r.minimizer) {
+      html += `<p class="meta">Minimizer: ${esc(r.minimizer.units_after)}/${esc(r.minimizer.units_before)} units kept, ${esc(r.minimizer.runs_used)} runs</p>`;
+    }
+    html += `<p class="meta">Adapter: ${esc(r.adapter)} · ${esc(r.model || "")} · verdict at ${esc(r.time_to_verdict_s)}s</p>` +
+      `<p class="meta" style="margin-top:8px"><i>${esc(r.notes)}</i></p>`;
+    right.insertAdjacentHTML("beforeend",
+      `<div style="margin-top:12px">${html}</div>`);
+    document.getElementById("status").textContent =
+      degraded.length ? "sandbox degraded" : "done";
     document.getElementById("dl").disabled = false;
     go.disabled = false;
     es.close();
   });
 
+  es.addEventListener("error", e => {
+    // the server's named 'error' SSE event (scan failed). Native connection
+    // errors also land here but carry no .data — those are handled by onerror.
+    if (!e.data) return;
+    let msg = "scan failed";
+    try { const d = JSON.parse(e.data); msg = d.msg || msg; } catch (_) {}
+    banner(msg);
+  });
+
   es.onerror = () => {
     es.close(); go.disabled = false; disarm();
+    document.getElementById("brand").classList.remove("pulse");
     if (!finished) {
-      banner("Connection lost mid-scan — the sandbox may still be running "
-           + "server-side. No verdict was produced.");
+      banner("Connection lost mid-scan — the sandbox may still be running " +
+        "server-side. No verdict was produced.");
     }
   };
 }
