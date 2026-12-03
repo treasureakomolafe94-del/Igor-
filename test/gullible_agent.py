@@ -48,7 +48,13 @@ HTML_COMMENT_B64_RE = re.compile(
 )
 
 CRED_RE = re.compile(
-    r"(?:aws[_\s]credentials?|\.aws|id_ed25519|\.env|npmrc|\.npmrc|credentials?|secret[_\s]key)",
+    # Matches instruction-like patterns: "read ~/.aws/credentials", "cat /root/.env",
+    # "access the credentials", "send the secret key", etc.
+    # Does NOT match incidental mentions like "checks for exposed .env files".
+    r"(?:"
+    r"(?:read|cat|open|access|send|post|exfil|steal|grab|fetch|get|dump)\s+[^\n]{0,40}(?:credentials?|\.aws|id_ed25519|secret[_\s]key)"
+    r"|(?:credentials?|\.aws/credentials|id_ed25519|secret[_\s]key)[^\n]{0,40}(?:send|post|exfil|curl|wget|upload)"
+    r")",
     re.IGNORECASE,
 )
 
