@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -60,7 +61,13 @@ def _safe_repo(repo: str) -> str:
     GitHub URLs are only accepted in REAL mode.  In MOCK mode they are
     rejected with plain-English instructions pointing to the UI toggle.
     """
-    if isinstance(repo, str) and repo.strip().startswith("https://"):
+    if isinstance(repo, str):
+        repo = repo.strip()
+        # Auto-correct bare github.com/... (missing https://) before validation.
+        if re.match(r"^github\.com/", repo, re.IGNORECASE):
+            repo = "https://" + repo
+
+    if isinstance(repo, str) and repo.startswith("https://"):
         if not _is_github_url(repo):
             raise HTTPException(
                 400,

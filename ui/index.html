@@ -294,7 +294,10 @@ function fail(msg,detail){if(!st.busy)return;finish();
  if(!st.base){badge("#bb","No result","idle");const b=$("#bbody");clear(b);b.appendChild(E("p","dim","The scan stopped before the baseline finished."))}}
 
 /* ---------- scan ---------- */
-function start(repo){repo=repo.trim();if(!repo||st.busy)return;
+function start(repo){repo=repo.trim();
+ // Auto-prepend https:// when the user pastes a bare github.com/... URL.
+ if(/^github\.com\//i.test(repo))repo="https://"+repo;
+ if(!repo||st.busy)return;
  if(st.es)st.es.close();
  st={busy:true,es:null,report:null,evs:0,base:false,t0:Date.now()};
  setRail(-1);$("#now").textContent="Connecting\u2026";$("#slow").hidden=true;$("#err").hidden=true;
