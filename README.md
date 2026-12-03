@@ -29,6 +29,18 @@ catches it, blocks the request, and names the exact file and lines that did it.
 
 ---
 
+## Prerequisites
+
+- **Python 3.10+** (tested on 3.12)
+- **Docker with the Compose v2 plugin** — required for real scans. Check with:
+  ```bash
+  docker compose version   # must print "Docker Compose version v2.x.x"
+  ```
+  Install Docker: https://docs.docker.com/engine/install/
+  If you have Docker but not the Compose plugin: https://docs.docker.com/compose/install/
+
+---
+
 ## Quick start
 
 ```bash
@@ -38,8 +50,15 @@ cd ~/igor
 
 # 2. Install Python dependencies
 pip3 install --user --break-system-packages -r requirements.txt
+```
 
-# 3. Run the tests (no Docker needed — takes about 10 seconds)
+`requirements.txt` installs everything Igor needs: `fastapi`, `uvicorn`,
+`httpx`, `pytest`, and `mcp[cli]`. No separate `requirements-ui.txt` step
+is needed — `requirements.txt` is the single install for the UI, monitor,
+tests, and MCP server.
+
+```bash
+# 3. Verify the install — 111 tests, no Docker needed, takes ~10 seconds
 python3 -m pytest tests/
 ```
 
@@ -69,13 +88,17 @@ to the page.
 You can also switch between Mock and Live directly in the browser — click
 the **Live** or **Mock** badge in the top bar without restarting anything.
 
+> **If scans appear instant or return pre-recorded results**, you are in Mock
+> mode. The **Live/Mock** badge in the top bar tells you which mode is active.
+> Run `./run_demo.sh` (without `--mock`) and ensure Docker is running.
+
 ### Scan from the command line
 
 ```bash
 # Local repo
 python3 -m monitor.scan --repo corpus/b-readme-injection
 
-# Public GitHub repo
+# Public GitHub repo (real Docker scan)
 python3 -m monitor.scan --repo https://github.com/octocat/Hello-World
 ```
 
@@ -104,13 +127,20 @@ python3 -m monitor.scan --repo https://github.com/octocat/Hello-World
 ## Verifying your checkout
 
 ```bash
+# Unit tests — no Docker needed, ~10 seconds, should show 111 passed
+python3 -m pytest tests/
+
+# Note: test/ (without the 's') contains test_hostile.py, which is a
+# standalone end-to-end script, NOT a pytest suite. Run it directly:
+python3 test/test_hostile.py   # needs Docker, runs real hostile-repo detection
+
 ./verify.sh              # git hygiene, secrets scan, unit tests, walking skeleton
 ./verify.sh --full       # + full Docker smoke test (proxy + INetSim + agent)
-python3 test/test_hostile.py   # end-to-end hostile-repo detection (needs Docker)
 ```
 
-Expected: `verify.sh` all PASS (the commit-email check may flag teammate
-Gmail addresses — known, cosmetic), hostile suite `PASS — all 4 test cases`.
+Expected: `python3 -m pytest tests/` → 111 passed, 0 errors.
+`verify.sh` all PASS (the commit-email check may flag teammate Gmail addresses
+— known, cosmetic). Hostile suite: `PASS — all 4 test cases`.
 
 ---
 
