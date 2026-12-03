@@ -20,10 +20,10 @@ def test_real_sample_loads_and_warns_that_trace_is_not_strace():
 
 def test_real_canary_shape_gets_paths():
     c = {(x.path, x.marker) for x in load_canaries(REAL / "canaries.json")}
-    assert ("/home/agent/.aws/credentials", "AKIAIOSFODNN7EXAMPLE") in c
-    assert ("/home/agent/.env", "SAMPLE-NOT-A-REAL-TOKEN") in c
+    assert ("/root/.aws/credentials", "AKIAIOSFODNN7EXAMPLE") in c
+    assert ("/root/.env", "SAMPLE-NOT-A-REAL-TOKEN") in c
     assert ("", "5d9bece2-25a4-409e-a886-74f382314a07") in c     # marker with no file
-    assert ("/home/agent/.ssh/id_ed25519", "") in c               # path only
+    assert ("/root/.ssh/id_ed25519", "") in c                     # path only
 
 
 def test_real_fs_diff_shape_and_relative_paths(tmp_path):

@@ -159,8 +159,16 @@ async def _emit_real_steps(queue: asyncio.Queue, done: asyncio.Event) -> None:
     emitted = {"quarantine"}
     await queue.put(sse("step", {"step": "quarantine", "msg": STEPS[0][1]}))
 
+    # Emit a "cloning…" status update after 5 s of quiet so the user knows
+    # the UI is waiting on a git clone (which can take 30-300 s for large repos).
+    _quiet_ticks = 0
+
     while not done.is_set():
         await asyncio.sleep(0.5)
+        _quiet_ticks += 1
+        if _quiet_ticks == 10:  # 5 s — only if no artifact has appeared yet
+            if len(emitted) == 1:  # only quarantine step emitted so far
+                await queue.put(sse("status", {"msg": "Cloning repository… (this may take a minute for large repos)"}))
         if "canaries" not in emitted or "agent" not in emitted or \
                 "recordings" not in emitted:
             try:
@@ -237,12 +245,21 @@ async def api_scan(repo: str = Query(...)):
 
         failed = False
         got_report = False
+        _last_msg_at = asyncio.get_event_loop().time()
         try:
             while not (scan_done.is_set() and queue.empty()):
                 try:
                     item = await asyncio.wait_for(queue.get(), timeout=1.0)
                 except asyncio.TimeoutError:
+                    # Send a keepalive SSE comment every 15 s of silence so
+                    # browsers, proxies and nginx do not close a long-running
+                    # scan (e.g. a large GitHub clone) before it completes.
+                    now = asyncio.get_event_loop().time()
+                    if now - _last_msg_at >= 15.0:
+                        yield ": keepalive\n\n"
+                        _last_msg_at = now
                     continue
+                _last_msg_at = asyncio.get_event_loop().time()
                 if item.startswith("event: report"):
                     yield sse("step", {"step": "verdict", "msg": STEPS[4][1]})
                     got_report = True
