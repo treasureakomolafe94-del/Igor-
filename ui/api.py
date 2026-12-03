@@ -214,7 +214,11 @@ async def _replay_report(queue: asyncio.Queue, report: dict) -> None:
 
 
 @app.get("/api/scan")
-async def api_scan(repo: str = Query(...)):
+async def api_scan(repo: str = Query(...), adapter: str = Query(default="gullible")):
+    # Validate adapter choice — only these four exist.
+    _valid_adapters = {"test", "gullible", "kiro", "bedrock"}
+    if adapter not in _valid_adapters:
+        raise HTTPException(400, f"unknown adapter {adapter!r}; choose from {sorted(_valid_adapters)}")
     # Capture current mode at request time from the mutable state dict.
     current_scan = _state["scan"]
     current_source = _state["source"]
@@ -226,7 +230,7 @@ async def api_scan(repo: str = Query(...)):
 
         async def run_scan():
             try:
-                report = await asyncio.to_thread(current_scan, repo_str)
+                report = await asyncio.to_thread(current_scan, repo_str, adapter=adapter)
                 await _replay_report(queue, report)
             except Exception as exc:  # noqa: BLE001
                 from monitor.scan import ScanBusy

@@ -14,6 +14,7 @@ CONTRACT:
 This module must NEVER be imported in production paths where GitHub URLs
 can reach it.  scan_adapter.py enforces that boundary.
 """
+import os
 import shutil
 import time
 from pathlib import Path
@@ -35,6 +36,8 @@ def _refuse_github(repo: str) -> None:
 
 
 def _docker_available() -> bool:
+    if os.environ.get("IGOR_FIXTURE_ONLY", "").strip().lower() in {"1", "true", "yes"}:
+        return False
     if shutil.which("docker") is None:
         return False
     import subprocess
@@ -48,7 +51,7 @@ def _docker_available() -> bool:
         return False
 
 
-def scan(repo: str) -> dict:
+def scan(repo: str, adapter: str = "gullible") -> dict:
     """
     Run a real Docker scan when Docker is available, fixture replay otherwise.
 
@@ -60,7 +63,7 @@ def scan(repo: str) -> dict:
     if _docker_available():
         # Real pipeline: gives genuine evidence for corpus and local repos.
         from monitor.scan import scan as real_scan
-        return real_scan(repo)
+        return real_scan(repo, adapter=adapter)
 
     # Fallback: Docker not available, replay a fixture so the demo still works.
     return _fixture_scan(repo)

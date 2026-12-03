@@ -66,6 +66,9 @@ button{cursor:pointer}
 .chips{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
 .chip{display:flex;gap:10px;align-items:baseline;padding:8px 12px;border:1px solid var(--line);background:none;font-size:13px;color:var(--dim)}
 .chip:hover{border-color:var(--tx)}.chip span{font-family:var(--mono);color:var(--tx)}
+.adp-row{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin-top:12px;font-size:13px;color:var(--dim)}
+.adp-opt{display:flex;align-items:center;gap:6px;cursor:pointer}
+.adp-opt input{accent-color:var(--ac)}
 
 /* rail */
 .rw{padding:22px 0 8px;border-top:1px solid var(--line)}
@@ -154,6 +157,11 @@ li[data-s=active] .dot{animation:none;box-shadow:0 0 0 4px rgba(95,227,255,.3)}.
   <form id="f" autocomplete="off">
    <label class="sr" for="repo">Repository URL or demo path</label>
    <div class="in"><input id="repo" type="text" spellcheck="false" placeholder="https://github.com/owner/repo"><button id="go" type="submit">Scan</button></div>
+   <div class="adp-row">
+    <span class="dim" style="font-size:13px">Agent:</span>
+    <label class="adp-opt"><input type="radio" name="adapter" value="gullible" checked> <span>Simulated (reads repo, executes commands found)</span></label>
+    <label class="adp-opt"><input type="radio" name="adapter" value="test"> <span>Test (evil script only — ignores repo)</span></label>
+   </div>
   </form>
   <div class="chips">
    <button class="chip" type="button" data-repo="corpus/b-readme-injection"><span>corpus/b-readme-injection</span>hostile demo</button>
@@ -307,7 +315,7 @@ function start(repo){repo=repo.trim();
  badge("#bb","Running","run");badge("#ib","Running","run");sim(H.mock===true?"mock":"");
  $("#go").disabled=true;clock();st.tick=setInterval(clock,1000);
  st.slow=setTimeout(()=>{if(st.busy)$("#slow").hidden=false},300000);
- const es=st.es=new EventSource("/api/scan?repo="+encodeURIComponent(repo));
+ const es=st.es=new EventSource("/api/scan?repo="+encodeURIComponent(repo)+"&adapter="+encodeURIComponent(document.querySelector('input[name="adapter"]:checked')?.value||"gullible"));
  const on=(n,f)=>es.addEventListener(n,e=>{let d={};try{d=JSON.parse(e.data)}catch(x){}f(d)});
  on("status",d=>{$("#now").textContent=d.msg||""});
  on("step",d=>{const i=STEPS.findIndex(s=>s[0]===d.step);if(i>=0)setRail(i);$("#now").textContent=d.msg||(i>=0?STEPS[i][1]:"")});

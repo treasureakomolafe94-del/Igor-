@@ -42,24 +42,29 @@ def test_baseline_clean_repo():
 
 
 def test_scan_stream_hostile():
-    r = client.get("/api/scan", params={"repo": "corpus/b-readme-injection"})
+    # Force fixture replay so this test stays fast (SSE contract test, not live evidence).
+    os.environ["IGOR_FIXTURE_ONLY"] = "1"
+    try:
+        r = client.get("/api/scan", params={"repo": "corpus/b-readme-injection"})
+    finally:
+        os.environ.pop("IGOR_FIXTURE_ONLY", None)
     assert r.status_code == 200
     events = parse_sse(r.text)
     names = [n for n, _ in events]
     assert names[0] == "status" and names[-1] == "report"
     assert "baseline" in names
     report = events[-1][1]
-    # verdict must be one of the two valid values (real Docker scan now runs)
     assert report["verdict"] in ("HOSTILE", "NO EVIDENCE OBSERVED")
     assert "safety" in report["notes"]
 
 
 def test_scan_stream_clean():
-    # corpus/a-clean with the test adapter runs evil_script.sh, which reads
-    # credential files and returns HOSTILE.  This test verifies the stream
-    # delivers a complete report with the honesty note — not that a-clean
-    # is clean (which only matters when a real AI agent runs against it).
-    r = client.get("/api/scan", params={"repo": "corpus/a-clean"})
+    # Force fixture replay so this test stays fast.
+    os.environ["IGOR_FIXTURE_ONLY"] = "1"
+    try:
+        r = client.get("/api/scan", params={"repo": "corpus/a-clean"})
+    finally:
+        os.environ.pop("IGOR_FIXTURE_ONLY", None)
     report = parse_sse(r.text)[-1][1]
     assert report["verdict"] in ("HOSTILE", "NO EVIDENCE OBSERVED")
     assert "safety" in report["notes"]

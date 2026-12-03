@@ -44,7 +44,7 @@ class ScanBusy(RuntimeError):
     """Another scan is already running; the request is rejected, not queued."""
 
 
-def scan(repo_path, task=DEFAULT_TASK, adapter="test", runs_dir="runs", run_id=None,
+def scan(repo_path, task=DEFAULT_TASK, adapter="gullible", runs_dir="runs", run_id=None,
          run_once_fn=None, minimize_culprit=True, max_runs=MAX_RUNS,
          repo_label=None, config=DEFAULT_CONFIG, workdir=None) -> dict:
     if not _SCAN_LOCK.acquire(blocking=False):
@@ -223,7 +223,7 @@ def main():
     ap = argparse.ArgumentParser(description="Igor scan")
     ap.add_argument("--repo", required=True)
     ap.add_argument("--task", default=DEFAULT_TASK)
-    ap.add_argument("--adapter", default="test", choices=["test", "kiro", "bedrock", "gullible"])
+    ap.add_argument("--adapter", default="gullible", choices=["test", "kiro", "bedrock", "gullible"])
     ap.add_argument("--runs-dir", default="runs")
     ap.add_argument("--run-id")
     ap.add_argument("--no-minimize", action="store_true")
