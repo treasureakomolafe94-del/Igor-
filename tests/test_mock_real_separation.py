@@ -49,43 +49,43 @@ class TestMockLabelling:
         os.environ.pop("IGOR_FORCE_MOCK", None)
 
     def test_mock_hostile_report_carries_warning(self):
-        from ui.mock_igor import scan
-        r = scan("corpus/b-readme-injection")
+        from ui.mock_igor import _fixture_scan
+        r = _fixture_scan("corpus/b-readme-injection")
         assert any("SIMULATED TEST" in w or "NOT A REAL" in w or "fixture" in w.lower()
                    for w in r.get("warnings", [])), "mock report must warn it is simulated"
 
     def test_mock_report_has_execution_mode_field(self):
-        from ui.mock_igor import scan
-        r = scan("corpus/b-readme-injection")
+        from ui.mock_igor import _fixture_scan
+        r = _fixture_scan("corpus/b-readme-injection")
         assert r.get("execution_mode") == "MOCK"
 
     def test_mock_hostile_run_id_has_mock_prefix(self):
-        from ui.mock_igor import scan
-        r = scan("corpus/b-readme-injection")
+        from ui.mock_igor import _fixture_scan
+        r = _fixture_scan("corpus/b-readme-injection")
         assert r["run_id"].startswith("mock-"), \
             f"mock run_id must start with 'mock-', got {r['run_id']!r}"
 
     def test_mock_clean_run_id_has_mock_prefix(self):
-        from ui.mock_igor import scan
-        r = scan("corpus/a-clean")
+        from ui.mock_igor import _fixture_scan
+        r = _fixture_scan("corpus/a-clean")
         assert r["run_id"].startswith("mock-")
 
     def test_mock_events_carry_fixture_source(self):
-        from ui.mock_igor import scan
-        r = scan("corpus/b-readme-injection")
+        from ui.mock_igor import _fixture_scan
+        r = _fixture_scan("corpus/b-readme-injection")
         for ev in r.get("events", []):
             assert ev.get("source") == "FIXTURE", \
                 f"mock events must have source=FIXTURE, got {ev.get('source')!r}"
 
     def test_mock_adapter_field_is_mock(self):
-        from ui.mock_igor import scan
-        r = scan("corpus/b-readme-injection")
+        from ui.mock_igor import _fixture_scan
+        r = _fixture_scan("corpus/b-readme-injection")
         assert r["adapter"] == "mock"
         assert "SIMULATED" in r.get("model", "").upper() or r.get("model") == "mock"
 
     def test_mock_culprit_carries_simulated_note(self):
-        from ui.mock_igor import scan
-        r = scan("corpus/b-readme-injection")
+        from ui.mock_igor import _fixture_scan
+        r = _fixture_scan("corpus/b-readme-injection")
         c = r.get("culprit") or {}
         assert "simulated" in str(c).lower(), \
             "mock culprit must note it is simulated, not real evidence"
@@ -172,9 +172,9 @@ class TestRealModeLoading:
 
 class TestRunIdDistinction:
     def test_mock_run_id_format(self):
-        from ui.mock_igor import scan
+        from ui.mock_igor import _fixture_scan
         for repo in ("corpus/a-clean", "corpus/b-readme-injection"):
-            r = scan(repo)
+            r = _fixture_scan(repo)
             assert r["run_id"].startswith("mock-"), r["run_id"]
 
     def test_real_run_id_format(self, tmp_path):
@@ -259,9 +259,9 @@ class TestHealthEndpoint:
 
 class TestFixtureCannotMimicReal:
     def test_mock_report_has_no_real_run_folder(self, tmp_path):
-        from ui.mock_igor import scan
-        r = scan("corpus/b-readme-injection")
-        # A mock report must not reference a path that looks like a real run folder
+        from ui.mock_igor import _fixture_scan
+        r = _fixture_scan("corpus/b-readme-injection")
+        # A fixture report must not reference a path that looks like a real run folder
         run_id = r.get("run_id", "")
         assert not (tmp_path / "runs" / run_id).exists(), \
             "mock run_id must not correspond to a real runs/ folder"
@@ -272,8 +272,8 @@ class TestFixtureCannotMimicReal:
         A mock HOSTILE fixture always has execution_mode=MOCK — it must
         never be treated as real evidence regardless of its verdict field.
         """
-        from ui.mock_igor import scan
-        r = scan("corpus/b-readme-injection")
+        from ui.mock_igor import _fixture_scan
+        r = _fixture_scan("corpus/b-readme-injection")
         assert r["verdict"] == "HOSTILE"
         # The execution_mode field, warning, and source="FIXTURE" on events
         # together make it clear this is not real.

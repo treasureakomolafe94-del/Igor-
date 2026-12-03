@@ -31,8 +31,8 @@ GITHUB_RE = re.compile(
     r"(?:\.git)?/?$"
 )
 
-DEFAULT_TIMEOUT_S = 120
-DEFAULT_MAX_MB = 200
+DEFAULT_TIMEOUT_S = 300   # depth-1 clone; large repos can take 2-4 min
+DEFAULT_MAX_MB = 500      # generous limit — the agent only reads files, not builds
 
 
 class IntakeError(ValueError):

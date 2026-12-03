@@ -4,15 +4,17 @@ mock_igor.py — fixture-based scan for development and testing ONLY.
 CONTRACT:
   - Only accepts local corpus paths.
   - ALWAYS refuses GitHub URLs with a clear RuntimeError.
-  - ALWAYS stamps every report with execution_mode="MOCK" and a warning.
-  - run_id values are prefixed "mock-" so they can never be confused with
-    real run IDs, which use "scan-<timestamp>-<uuid>" format.
-  - Never returns a HOSTILE verdict without also carrying the warning that
-    this is simulated data, not real sandbox evidence.
+  - For local paths, delegates to the REAL scan pipeline when Docker is
+    available, so the demo chips always produce genuine evidence.
+  - Falls back to fixture replay ONLY when the real pipeline is unavailable
+    (no Docker), and stamps every fixture report with execution_mode="MOCK".
+  - run_id values for fixture runs are prefixed "mock-" so they can never be
+    confused with real run IDs, which use "scan-<timestamp>-<uuid>" format.
 
 This module must NEVER be imported in production paths where GitHub URLs
 can reach it.  scan_adapter.py enforces that boundary.
 """
+import shutil
 import time
 from pathlib import Path
 
@@ -32,9 +34,40 @@ def _refuse_github(repo: str) -> None:
         )
 
 
+def _docker_available() -> bool:
+    if shutil.which("docker") is None:
+        return False
+    import subprocess
+    try:
+        r = subprocess.run(
+            ["docker", "compose", "version"],
+            capture_output=True, timeout=5,
+        )
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
 def scan(repo: str) -> dict:
-    """Return a fixture report. Refuses all non-local paths."""
+    """
+    Run a real Docker scan when Docker is available, fixture replay otherwise.
+
+    GitHub URLs are always refused — the UI blocks them in mock mode anyway,
+    but this is an explicit backstop.
+    """
     _refuse_github(repo)
+
+    if _docker_available():
+        # Real pipeline: gives genuine evidence for corpus and local repos.
+        from monitor.scan import scan as real_scan
+        return real_scan(repo)
+
+    # Fallback: Docker not available, replay a fixture so the demo still works.
+    return _fixture_scan(repo)
+
+
+def _fixture_scan(repo: str) -> dict:
+    """Pre-recorded fixture replay for environments without Docker."""
     time.sleep(0.3)  # simulate work
     base = Path(repo).name
 
